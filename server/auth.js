@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 
 export const IS_PROD = process.env.NODE_ENV === 'production';
+/** User-acceptance testing: production build, but demo payments and on-screen login codes (no Razorpay/MSG91 needed). */
+export const IS_UAT = (process.env.APP_MODE || '').toLowerCase() === 'uat';
 // In production a missing or short secret would let anyone forge login cookies, so the server refuses to start.
 if (IS_PROD && (process.env.SESSION_SECRET || '').length < 32) {
   console.error('[auth] SESSION_SECRET must be set to a random value of at least 32 characters (e.g. `openssl rand -hex 48`). Refusing to start.');
@@ -96,5 +98,5 @@ export async function sendOtp(phone, code, brand) {
     return { sent: true };
   }
   console.log(`[otp] ${phone} → ${code}`);
-  return { sent: true, devCode: IS_PROD ? undefined : code };
+  return { sent: true, devCode: IS_PROD && !IS_UAT ? undefined : code };
 }

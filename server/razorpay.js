@@ -1,16 +1,16 @@
 import crypto from 'node:crypto';
-import { IS_PROD } from './auth.js';
+import { IS_PROD, IS_UAT } from './auth.js';
 
 const KEY_ID = process.env.RAZORPAY_KEY_ID || '';
 const KEY_SECRET = process.env.RAZORPAY_KEY_SECRET || '';
 const WEBHOOK_SECRET = process.env.RAZORPAY_WEBHOOK_SECRET || '';
 
-/** Without keys the app runs in demo mode (local testing only — refused in production). */
+/** Without keys the app runs in demo mode (local testing and APP_MODE=uat only — refused in real production). */
 export const rzp = {
   configured: Boolean(KEY_ID && KEY_SECRET),
   keyId: KEY_ID,
   live: KEY_ID.startsWith('rzp_live_'),
-  demo: !(KEY_ID && KEY_SECRET) && !IS_PROD,
+  demo: !(KEY_ID && KEY_SECRET) && (!IS_PROD || IS_UAT),
 };
 
 async function call(method, path, body) {

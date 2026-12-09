@@ -1,3 +1,4 @@
+import './env.js';
 import express from 'express';
 import crypto from 'node:crypto';
 import path from 'node:path';
@@ -6,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { db, all, one, byId, insert, update, getSettings, setSettings, now, tx } from './db.js';
 import { seed } from './seed.js';
 import {
-  IS_PROD, checkPassword, hashPassword, setSession, clearSession, sessionOf, normPhone, otpHash, sendOtp,
+  IS_PROD, IS_UAT, checkPassword, hashPassword, setSession, clearSession, sessionOf, normPhone, otpHash, sendOtp,
 } from './auth.js';
 import { rzp, createOrder, verifySignature, verifyWebhook, refund as rzpRefund, fetchPayment } from './razorpay.js';
 import {
@@ -20,7 +21,9 @@ const ROOT = path.join(__dirname, '..');
 const PORT = Number(process.env.API_PORT || process.env.PORT || 3891);
 
 // Production must be able to take payments and send login codes; otherwise the site looks fine but nobody can use it.
-if (IS_PROD) {
+// UAT (APP_MODE=uat) skips this: payments run in demo mode and login codes are shown on screen.
+if (IS_UAT) console.warn('[startup] APP_MODE=uat — demo payments, on-screen login codes, not indexed. Not for real customers.');
+if (IS_PROD && !IS_UAT) {
   const env = process.env, problems = [];
   if (!rzp.configured) problems.push('RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET are required.');
   if (!env.RAZORPAY_WEBHOOK_SECRET) problems.push('RAZORPAY_WEBHOOK_SECRET is required (backup payment confirmation).');
@@ -64,6 +67,7 @@ app.use((req, res, next) => {
     'Cross-Origin-Opener-Policy': 'same-origin-allow-popups',
   });
   if (IS_PROD) res.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  if (IS_UAT) res.set('X-Robots-Tag', 'noindex, nofollow');
   next();
 });
 
