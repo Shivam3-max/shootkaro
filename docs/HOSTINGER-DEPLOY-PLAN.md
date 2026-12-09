@@ -60,7 +60,28 @@ It needs a **non-production** instance, because it reads the login code the serv
 1. **MSG91 DLT**: register the entity + OTP template (or get Twilio WhatsApp sender approval). **The app won't start in production without an OTP provider.**
 2. **Razorpay**: get the test keys now. Add `shootkaro.relytask.com` under Website/App details on the RelyTask account. Get the live keys later.
 
-### Phase 2: create the Web App
+### Phase 2 (with the Hostinger plugin): deploy settings
+With the Hostinger Connector plugin installed and signed in, Claude deploys through `hosting_deploy`. Use these settings:
+
+| Setting | Value |
+|---|---|
+| Source | Git `Shivam3-max/shootkaro`, branch `main`, `type: "nodejs"`. GitHub must be connected once in hPanel (Websites → Manage → Advanced → Git) |
+| App type | `express` |
+| Build script | `build` (runs `vite build` → `dist/`) |
+| Entry file | `server/index.js` (also `"main"` in package.json) |
+| Node version | `24` (22.13+ also works) |
+| Package manager | `npm` |
+
+- **Environment variables:** use `hosting_nodejs_replace-environment-variables`. It replaces the **whole** set, so always send every key.
+- **Subdomain and SSL:**
+  1. `hosting_websites_add-domain` (`type: "subdomain"`).
+  2. DNS record via `dns_records_update` with `overwrite: false`.
+  3. `hosting_ssl_install`, then `httpsRedirect: true`.
+- **Build check:** poll `hosting_get-deployment` until `completed`.
+
+A clean `NODE_ENV=production npm ci && npm run build && node server/index.js` rehearsal passes. Vite is in `dependencies`, so the build works even if the host skips devDependencies.
+
+### Phase 2 (manual alternative): create the Web App
 1. Push this repo to GitHub (private).
 2. hPanel → **Websites → Add website → Node.js Web App** → **Import Git repository** (or upload a zip without `node_modules`, `dist`, `.env` or `server/data`).
 3. Build settings:
