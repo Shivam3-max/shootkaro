@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const IS_PROD = process.env.NODE_ENV === 'production';
 /** Where shootkaro.db lives: DATA_DIR if set, else ./data in development and ~/shootkaro-data in production.
- *  The production default sits in the hosting account's home folder (on Hostinger /home/<user>/shootkaro-data),
+ *  The production default sits in the home folder (on Hostinger the site folder: /home/<user>/domains/<site>/shootkaro-data),
  *  outside the deploy directory and public_html, so redeploys keep it without any folder setup. */
 export const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR)
   : IS_PROD ? path.join(os.homedir(), 'shootkaro-data')

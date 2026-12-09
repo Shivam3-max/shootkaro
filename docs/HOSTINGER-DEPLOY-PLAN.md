@@ -105,10 +105,10 @@ OTP_PROVIDER=msg91
 MSG91_AUTHKEY=...
 MSG91_TEMPLATE_ID=...
 ```
-`DATA_DIR` is optional: left unset, production uses `~/shootkaro-data` (`/home/u642336789/shootkaro-data`), which is outside the deploy directory and public_html and is created on first start.
+`DATA_DIR` is optional: left unset, production uses `~/shootkaro-data`. Under Hostinger's app runner `~` is the **site folder**, so it is `/home/u642336789/domains/<site domain>/shootkaro-data` (outside `hbuilds/` and `public_html`, created on first start).
 Leave `PORT` unset unless hPanel says otherwise; Hostinger usually supplies it. Leave `HOST` unset.
 
-6. **Data folder.** Nothing to set up: by default the app creates `~/shootkaro-data/shootkaro.db` on first start. Set `DATA_DIR` only to move it somewhere else outside the deploy directory.
+6. **Data folder.** Nothing to set up: by default the app creates `shootkaro-data/shootkaro.db` in the site folder on first start. Set `DATA_DIR` only to move it somewhere else outside the deploy directory.
 7. Deploy. Check the runtime logs for `ShootKaro API on … payments: test · otp: msg91`. If it says `Not starting — fix .env`, the log lists exactly which values are missing.
 
 ### Phase 3: persistence test (must pass before taking real bookings)
@@ -118,12 +118,13 @@ Leave `PORT` unset unless hPanel says otherwise; Hostinger usually supplies it. 
 4. If the booking disappears, `DATA_DIR` isn't set or points inside the deploy directory. Fix it before going further.
 
 ### Phase 4: backups
-1. Over SSH, find a Node 22.13+ binary for cron: `which node && node -v`. If it's older, use the full path of the Node 24 binary the Web App uses (ask Hostinger support if unclear).
-2. hPanel → **Advanced → Cron Jobs**, daily at 03:15:
+1. **Set up (2026-12-09):** account cron, daily `45 21 * * *` (server time is UTC, so 03:15 IST). Cron starts in `/home/u642336789`, so the paths are relative:
    ```
-   cd <deploy directory> && DATA_DIR=<same DATA_DIR> /path/to/node scripts/backup-db.mjs
+   /usr/bin/env DATA_DIR=domains/<site domain>/shootkaro-data /opt/alt/alt-nodejs24/root/bin/node domains/<site domain>/hbuilds/current/nodejs/scripts/backup-db.mjs
    ```
-   This makes a consistent copy while the app runs, runs an integrity check, and keeps 14 days in `$DATA_DIR/backups/`.
+   `hbuilds/current` always points at the live deploy; `/opt/alt/alt-nodejs24/root/bin/node` is the Node the app runs on (see `public_html/.htaccess`). Hostinger limits cron commands to 255 characters and the shorter `cd … &&` form did not run, so keep it as one command.
+   This makes a consistent copy while the app runs, runs an integrity check, and keeps 14 days in `$DATA_DIR/backups/`. The last run's output is in hPanel → Cron Jobs → View output.
+2. If the website's domain folder changes (e.g. it is recreated under another name), update both paths in the cron.
 3. Off-site: Business plans include Hostinger's own file backups. Check in hPanel → Files → Backups that the `DATA_DIR` folder is included. Also download a copy weekly, or sync it to Google Drive.
 
 ### Phase 5: Razorpay webhook

@@ -1,0 +1,7 @@
+{
+  "domain": "inventive-lightslategray-heron-17.hostingersite.com",
+  "username": "u642336789",
+  "type": "nodejs",
+  "public_domain": "shootkaro.relytask.com",
+  "notes": "Auto-deploys from GitHub Shivam3-max/shootkaro main (express, Node 24, entry server/index.js). deploy.env (APP_MODE=uat) is committed for UAT; remove it before going live."
+}
