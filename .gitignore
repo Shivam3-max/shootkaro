@@ -1,0 +1,10 @@
+node_modules
+dist
+.env
+server/data/
+*.db*
+.DS_Store
+reels-inbox/**/*.mp4
+reels-inbox/**/*.mov
+reels-inbox/**/*.m4v
+reels-inbox/**/*.webm
