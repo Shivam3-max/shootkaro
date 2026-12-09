@@ -119,18 +119,38 @@ CREATE TABLE IF NOT EXISTS leads (
   id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, name TEXT, phone TEXT, email TEXT, city TEXT,
   message TEXT, status TEXT DEFAULT 'new', created_at TEXT);
 
+CREATE TABLE IF NOT EXISTS plans (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT UNIQUE, name TEXT, price INTEGER, shoots INTEGER,
+  package_id INTEGER REFERENCES packages(id), validity_days INTEGER DEFAULT 30, tagline TEXT, perks TEXT DEFAULT '[]',
+  popular INTEGER DEFAULT 0, active INTEGER DEFAULT 1, sort INTEGER DEFAULT 0);
+
+-- One paid month of a plan. Credits are counted from bookings (bookings.subscription_id + credit_used), not stored here.
+CREATE TABLE IF NOT EXISTS subscriptions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT UNIQUE, customer_id INTEGER REFERENCES customers(id),
+  plan_id INTEGER REFERENCES plans(id), plan_name TEXT, price INTEGER, shoots INTEGER, package_id INTEGER, credit_value INTEGER,
+  validity_days INTEGER DEFAULT 30, status TEXT DEFAULT 'pending_payment', starts_on TEXT, ends_on TEXT, paid INTEGER DEFAULT 0,
+  cancel_reason TEXT, created_at TEXT, paid_at TEXT, updated_at TEXT);
+CREATE INDEX IF NOT EXISTS idx_subs_customer ON subscriptions(customer_id);
+
 CREATE INDEX IF NOT EXISTS idx_bookings_date ON bookings(date);
 CREATE INDEX IF NOT EXISTS idx_bookings_shooter ON bookings(shooter_id);
 CREATE INDEX IF NOT EXISTS idx_bookings_customer ON bookings(customer_id);
 `);
 
 // lightweight migrations
-for (const sql of ["ALTER TABLE showcase ADD COLUMN category TEXT DEFAULT 'Events'"]) { try { db.exec(sql); } catch {} }
+for (const sql of [
+  "ALTER TABLE showcase ADD COLUMN category TEXT DEFAULT 'Events'",
+  'ALTER TABLE bookings ADD COLUMN subscription_id INTEGER',   // plan this shoot was booked on
+  'ALTER TABLE bookings ADD COLUMN credit INTEGER DEFAULT 0',  // ₹ value of the plan shoot used
+  'ALTER TABLE bookings ADD COLUMN credit_used INTEGER DEFAULT 0', // 1 while the booking holds one of the plan's shoots
+  'ALTER TABLE payments ADD COLUMN subscription_id INTEGER',
+]) { try { db.exec(sql); } catch {} }
 
 export const JSON_COLS = {
   cities: ['areas'],
   event_types: ['shotlist'],
   packages: ['deliverables'],
+  plans: ['perks'], subscriptions: [],
   addons: [], coupons: [], showcase: [], customers: [], admins: [], leads: [], reviews: [], payments: [],
   shooters: ['areas', 'skills', 'gear', 'portfolio', 'languages'],
   bookings: ['addons', 'raw_links', 'deliverables'],

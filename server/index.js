@@ -10,7 +10,8 @@ import {
 } from './auth.js';
 import { rzp, createOrder, verifySignature, verifyWebhook, refund as rzpRefund, fetchPayment } from './razorpay.js';
 import {
-  STATUS, LIVE, at, istDate, quote, slots, refundFor, balanceOf, addWorkingHours, bookingEnd,
+  STATUS, LIVE, SHOOT_DONE, at, istDate, quote, slots, refundFor, balanceOf, addWorkingHours, bookingEnd,
+  subView, planFor, creditsUsed, activateSubscription,
 } from './logic.js';
 
 process.env.TZ = 'Asia/Kolkata';
@@ -142,6 +143,12 @@ function newCode() {
     if (!one('bookings', 'WHERE code = ?', [c])) return c;
   }
 }
+function newSubCode() {
+  for (;;) {
+    const c = 'SP' + crypto.randomInt(100000, 999999);
+    if (!one('subscriptions', 'WHERE code = ?', [c])) return c;
+  }
+}
 const otp4 = () => String(crypto.randomInt(1000, 9999));
 
 function hydrate(b) {
@@ -155,6 +162,7 @@ function hydrate(b) {
     package: pkg ? { id: pkg.id, name: pkg.name, hours: pkg.hours, deliverables: pkg.deliverables } : null,
     city: city ? { id: city.id, name: city.name } : null,
     status_label: STATUS[b.status] || b.status,
+    plan: b.subscription_id ? (({ code, plan_name }) => ({ code, name: plan_name }))(byId('subscriptions', b.subscription_id) || {}) : null,
     balance: balanceOf(b),
     total_hours: (b.hours || 0) + (b.extra_hours || 0),
   };
@@ -175,6 +183,16 @@ function markPaid(orderId, paymentId, method, via) {
     if (!pay) return null;
     if (pay.status === 'paid') return pay;
     update('payments', pay.id, { status: 'paid', rzp_payment_id: paymentId, method: method || null, paid_at: now() });
+    if (pay.subscription_id) {
+      const sub = byId('subscriptions', pay.subscription_id);
+      if (sub.status === 'pending_payment') {
+        update('subscriptions', sub.id, { ...activateSubscription(sub), paid: (sub.paid || 0) + pay.amount, paid_at: now(), updated_at: now() });
+      } else {
+        // Paid on an old checkout for a plan that was cancelled or already paid: keep the money visible for a refund.
+        update('subscriptions', sub.id, { paid: (sub.paid || 0) + pay.amount, cancel_reason: [sub.cancel_reason, `Extra payment ₹${pay.amount} received — refund it`].filter(Boolean).join(' · '), updated_at: now() });
+      }
+      return byId('payments', pay.id);
+    }
     const b = byId('bookings', pay.booking_id);
     const paid = (b.paid || 0) + pay.amount;
     const patch = { paid, updated_at: now() };
@@ -208,6 +226,10 @@ app.get('/api/config', (req, res) => {
     events: all('event_types', 'WHERE active = 1 ORDER BY sort'),
     packages: all('packages', 'WHERE active = 1 ORDER BY sort'),
     addons: all('addons', 'WHERE active = 1 ORDER BY sort'),
+    plans: all('plans', 'WHERE active = 1 ORDER BY sort').map((p) => {
+      const pkg = byId('packages', p.package_id);
+      return { ...p, package: pkg ? { id: pkg.id, name: pkg.name, hours: pkg.hours, price: pkg.price } : null };
+    }),
     cities: all('cities', 'ORDER BY sort').map(({ min_slots, ...c }) => c),
     showcase: all('showcase', 'WHERE active = 1 ORDER BY sort'),
     reviews,
@@ -222,8 +244,10 @@ app.get('/api/slots', (req, res) => {
 app.post('/api/quote', (req, res) => {
   const s = sessionOf(req, 'customer');
   try {
-    const q = quote({ ...req.body, customer_id: s?.id });
-    res.json({ lines: q.lines, subtotal: q.subtotal, discount: q.discount, coupon: q.coupon, couponError: q.couponError, total: q.total, hours: q.hours });
+    const plan = req.body?.use_plan ? planFor(s?.id, clean(req.body.date, 10)) : null;
+    const q = quote({ ...req.body, customer_id: s?.id, credit: plan?.credit_value || 0 });
+    res.json({ lines: q.lines, subtotal: q.subtotal, discount: q.discount, coupon: q.coupon, couponError: q.couponError, credit: q.credit, total: q.total, hours: q.hours,
+      plan: plan ? { code: plan.code, name: plan.plan_name, left: plan.left, ends_on: plan.ends_on } : null });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
@@ -334,8 +358,10 @@ app.post('/api/bookings', needCustomer, limit(10, 60000), ah((req, res) => {
   const ev = byId('event_types', int(b.event_type_id));
   if (!ev || !ev.active) throw fail('Please choose what you are celebrating.');
   if (ev.quote_only) throw fail('This event needs a custom quote — please send an enquiry instead.');
-  const q = quote({ package_id: int(b.package_id), addons: b.addons, coupon_code: b.coupon_code, customer_id: req.customer.id });
-  if (b.coupon_code && q.couponError) throw fail(q.couponError);
+  const plan = b.use_plan ? planFor(req.customer.id, clean(b.date, 10)) : null;
+  if (b.use_plan && !plan) throw fail('Your plan has no shoots left for that date. Pick a date inside your plan month, or pay for this shoot.');
+  const q = quote({ package_id: int(b.package_id), addons: b.addons, coupon_code: plan ? null : b.coupon_code, customer_id: req.customer.id, credit: plan?.credit_value || 0 });
+  if (!plan && b.coupon_code && q.couponError) throw fail(q.couponError);
   const city = byId('cities', int(b.city_id));
   if (!city || city.status !== 'live') throw fail('We are not live in this city yet.');
   const date = clean(b.date, 10), start = clean(b.start_time, 5);
@@ -345,7 +371,8 @@ app.post('/api/bookings', needCustomer, limit(10, 60000), ah((req, res) => {
   if (!clean(b.address, 400) || clean(b.address, 400).length < 8) throw fail('Please add the full venue address.');
   const phone = normPhone(b.contact_phone) || req.customer.phone;
   const s = getSettings();
-  const mode = b.payment_mode === 'advance' && s.allow_advance && q.total > s.advance_amount ? 'advance' : 'full';
+  const mode = plan ? 'plan' : b.payment_mode === 'advance' && s.allow_advance && q.total > s.advance_amount ? 'advance' : 'full';
+  const covered = plan && q.total === 0; // fully paid by the plan: confirmed straight away
   if (clean(b.name) && !req.customer.name) update('customers', req.customer.id, { name: clean(b.name, 80) });
   if (clean(b.email) && !req.customer.email) update('customers', req.customer.id, { email: clean(b.email, 120) });
 
@@ -357,10 +384,13 @@ app.post('/api/bookings', needCustomer, limit(10, 60000), ah((req, res) => {
     contact_email: clean(b.email, 120) || req.customer.email, occasion_for: clean(b.occasion_for, 120),
     notes: clean(b.notes, 1500), style: clean(b.style, 80), music: clean(b.music, 200), must_capture: clean(b.must_capture, 1500),
     reference_link: link(b.reference_link, 'reference link', 400), subtotal: q.subtotal, discount: q.discount, coupon_code: q.coupon,
-    total: q.total, payment_mode: mode, payout: q.payout, start_otp: otp4(), status: 'pending_payment',
+    total: q.total, payment_mode: mode, payout: q.payout, start_otp: otp4(), status: covered ? 'confirmed' : 'pending_payment',
+    subscription_id: plan?.id ?? null, credit: q.credit, credit_used: plan ? 1 : 0,
     source: clean(b.source, 60) || 'web', created_at: now(), updated_at: now(),
   });
   logEvent(id, 'created', `Booking created — ${ev.name}, ${q.pkg.name}`, 'customer');
+  if (plan) logEvent(id, 'payment', `1 ${plan.plan_name} plan shoot used (${plan.code}, worth ₹${q.credit})${q.total ? ` — ₹${q.total} to pay for extras` : ''}`, 'customer');
+  if (covered) logEvent(id, 'status', 'Booking confirmed', 'system');
   res.json({ booking: hydrate(byId('bookings', id)) });
 }));
 
@@ -387,6 +417,7 @@ function customerView(b) {
       .map(({ id, kind, amount, status, method, paid_at, refund_amount }) => ({ id, kind, amount, status, method, paid_at, refund_amount })),
     review: one('reviews', 'WHERE booking_id = ?', [b.id]),
     refund_preview: ['confirmed', 'assigned', 'scheduled'].includes(b.status) ? refundFor(b) : null,
+    balance_due_now: SHOOT_DONE.includes(b.status) && h.balance > 0,
   };
 }
 
@@ -413,10 +444,17 @@ app.patch('/api/my/bookings/:code', needCustomer, ah((req, res) => {
 app.post('/api/my/bookings/:code/pay', needCustomer, limit(10, 60000), ah(async (req, res) => {
   const b = myBooking(req);
   let kind, amount;
+  if (b.status === 'pending_payment' && b.credit_used) {
+    // The plan shoot is only held for 20 minutes while unpaid; make sure it is still free.
+    const sub = byId('subscriptions', b.subscription_id);
+    if (!sub || sub.status !== 'active' || creditsUsed(sub.id, b.id) >= sub.shoots) throw fail('Your plan has no shoots left for this booking. Please book again.');
+  }
   if (b.status === 'pending_payment') {
     kind = b.payment_mode === 'advance' ? 'advance' : 'full';
     amount = kind === 'advance' ? Math.min(getSettings().advance_amount, b.total) : b.total;
   } else if (b.status !== 'cancelled' && balanceOf(b) > 0) {
+    // Advance bookings: ₹999 confirms the slot, the rest is collected once the shoot is complete.
+    if (!SHOOT_DONE.includes(b.status)) throw fail(`The balance of ₹${balanceOf(b)} is due once your shoot is complete.`);
     kind = 'balance'; amount = balanceOf(b);
   } else throw fail('Nothing to pay on this booking.');
   const order = await createOrder({ amount, receipt: `${b.code}-${kind}-${Date.now() % 100000}`, notes: { booking: b.code, kind } });
@@ -433,28 +471,31 @@ app.post('/api/payments/verify', needCustomer, ah(async (req, res) => {
   const { order_id, payment_id, signature } = req.body || {};
   const pay = one('payments', 'WHERE rzp_order_id = ?', [order_id]);
   if (!pay) throw fail('Payment not found');
-  const b = byId('bookings', pay.booking_id);
-  if (b.customer_id !== req.customer.id) throw fail('Payment not found', 404);
+  const owner = pay.subscription_id ? byId('subscriptions', pay.subscription_id) : byId('bookings', pay.booking_id);
+  if (!owner || owner.customer_id !== req.customer.id) throw fail('Payment not found', 404);
   if (!verifySignature(order_id, payment_id, signature)) throw fail('We could not verify this payment. If money was deducted, it will be confirmed automatically or refunded.');
   let method = pay.demo ? 'demo' : null;
   try { method = (await fetchPayment(payment_id))?.method || method; } catch {}
   markPaid(order_id, payment_id || 'pay_demo_' + crypto.randomBytes(5).toString('hex'), method, 'customer');
-  res.json({ booking: customerView(byId('bookings', b.id)) });
+  if (pay.subscription_id) return res.json({ subscription: subView(byId('subscriptions', owner.id)) });
+  res.json({ booking: customerView(byId('bookings', owner.id)) });
 }));
 
 app.post('/api/my/bookings/:code/cancel', needCustomer, ah((req, res) => {
   const b = myBooking(req);
   if (b.status === 'pending_payment') {
-    update('bookings', b.id, { status: 'cancelled', cancel_reason: 'Not paid — cancelled by customer', updated_at: now() });
+    update('bookings', b.id, { status: 'cancelled', cancel_reason: 'Not paid — cancelled by customer', credit_used: 0, updated_at: now() });
     return res.json({ booking: customerView(byId('bookings', b.id)) });
   }
   if (!['confirmed', 'assigned', 'scheduled'].includes(b.status)) throw fail('This booking can no longer be cancelled online. Please contact support.');
   const r = refundFor(b);
+  // A plan shoot goes back to the plan only when cancelled inside the full-refund window.
+  const giveBack = Boolean(b.credit_used) && r.pct === 100;
   update('bookings', b.id, {
     status: 'cancelled', cancel_reason: clean(req.body.reason, 300) || 'Cancelled by customer',
-    refund_due: r.amount, refund_status: r.amount ? 'pending' : null, updated_at: now(),
+    refund_due: r.amount, refund_status: r.amount ? 'pending' : null, ...(giveBack ? { credit_used: 0 } : {}), updated_at: now(),
   });
-  logEvent(b.id, 'status', `Cancelled by customer. Refund due: ₹${r.amount} (${r.pct}%)`, 'customer');
+  logEvent(b.id, 'status', `Cancelled by customer. Refund due: ₹${r.amount} (${r.pct}%)${b.credit_used ? (giveBack ? ' · plan shoot returned' : ' · plan shoot used') : ''}`, 'customer');
   res.json({ booking: customerView(byId('bookings', b.id)) });
 }));
 
@@ -509,6 +550,39 @@ app.post('/api/my/bookings/:code/review', needCustomer, ah((req, res) => {
 }));
 
 // ---------------------------------------------------------------- shoot partner app
+// ---------------------------------------------------------------- monthly plans (customer)
+app.get('/api/my/subscriptions', needCustomer, (req, res) => {
+  res.json({ subscriptions: all('subscriptions', `WHERE customer_id = ? AND status != 'pending_payment' ORDER BY id DESC`, [req.customer.id]).map(subView) });
+});
+app.post('/api/my/subscriptions', needCustomer, limit(10, 60000), ah((req, res) => {
+  const plan = byId('plans', int(req.body?.plan_id));
+  if (!plan || !plan.active) throw fail('Please choose a plan.');
+  const pkg = byId('packages', plan.package_id);
+  if (!pkg) throw fail('This plan is not available right now.');
+  // Reuse an unpaid checkout for the same plan from the last hour instead of piling up new ones.
+  const recent = one('subscriptions', `WHERE customer_id = ? AND plan_id = ? AND status = 'pending_payment' AND created_at > ? ORDER BY id DESC`,
+    [req.customer.id, plan.id, new Date(Date.now() - 3600000).toISOString()]);
+  const id = recent ? recent.id : insert('subscriptions', {
+    code: newSubCode(), customer_id: req.customer.id, plan_id: plan.id, plan_name: plan.name, price: plan.price, shoots: plan.shoots,
+    package_id: pkg.id, credit_value: pkg.price, validity_days: plan.validity_days || 30, status: 'pending_payment', created_at: now(), updated_at: now(),
+  });
+  res.json({ subscription: subView(byId('subscriptions', id)) });
+}));
+app.post('/api/my/subscriptions/:code/pay', needCustomer, limit(10, 60000), ah(async (req, res) => {
+  const sub = one('subscriptions', 'WHERE code = ? AND customer_id = ?', [req.params.code, req.customer.id]);
+  if (!sub) throw fail('Plan not found', 404);
+  if (sub.status !== 'pending_payment') throw fail('This plan is already paid.');
+  if (Date.parse(sub.created_at) < Date.now() - 864e5) throw fail('This checkout has expired. Please choose the plan again.');
+  const order = await createOrder({ amount: sub.price, receipt: `${sub.code}-plan-${Date.now() % 100000}`, notes: { subscription: sub.code, kind: 'plan' } });
+  insert('payments', { subscription_id: sub.id, kind: 'plan', amount: sub.price, rzp_order_id: order.id, status: 'created', demo: order.demo ? 1 : 0, created_at: now() });
+  const s = getSettings();
+  res.json({
+    demo: Boolean(order.demo), key: rzp.keyId, order_id: order.id, amount: sub.price * 100, currency: 'INR',
+    name: s.brand_name, description: `${sub.plan_name} plan · ${sub.shoots} shoots / ${sub.validity_days} days`,
+    prefill: { name: req.customer.name || '', contact: '+91' + req.customer.phone, email: req.customer.email || '' },
+  });
+}));
+
 function partnerView(b, shooter) {
   const h = hydrate(b);
   const mine = b.shooter_id === shooter.id;
@@ -614,6 +688,8 @@ app.post('/api/partner/jobs/:code/:action', needShooter, needApproved, ah((req, 
       due_at: addWorkingHours(ended, express ? s.express_sla_hours : s.sla_hours, s).toISOString(),
       extra_hours: extra, extra_amount: extra * (xh?.price || 999), payout: b.payout + extra * (xh?.payout || 400),
     }, `Shoot completed${extra ? ` — ${extra} extra hour(s) added (₹${extra * (xh?.price || 999)})` : ''}`);
+    const due = balanceOf(byId('bookings', b.id));
+    if (due > 0) logEvent(b.id, 'payment', `Balance of ₹${due} is now due — pay to unlock your edited files`, 'system');
   } else if (action === 'raw') {
     if (!['editing', 'revision', 'delivered', 'completed'].includes(b.status)) throw fail('Upload raw files after the shoot ends.');
     const links = (Array.isArray(req.body.links) ? req.body.links : [req.body.links]).map((l) => clean(l, 600)).filter(Boolean);
@@ -706,6 +782,7 @@ app.get('/api/admin/overview', needAdmin, (req, res) => {
       partners: q(`SELECT COUNT(*) n FROM shooters WHERE status = 'approved'`).n,
       abandoned: q(`SELECT COUNT(*) n FROM bookings WHERE status = 'pending_payment' AND created_at > ?`, new Date(Date.now() - 7 * 864e5).toISOString()).n,
       leads_new: q(`SELECT COUNT(*) n FROM leads WHERE status = 'new'`).n,
+      plans_active: q(`SELECT COUNT(*) n FROM subscriptions WHERE status = 'active' AND starts_on <= ? AND ends_on >= ?`, today, today).n,
       rating: q(`SELECT ROUND(AVG(rating),1) a, COUNT(*) n FROM reviews`),
     },
     revenue: Array.from({ length: 30 }, (_, i) => {
@@ -789,6 +866,7 @@ app.post('/api/admin/bookings/:code/:action', needAdmin, ah(async (req, res) => 
       const patch = { status: body.status, updated_at: now() };
       if (body.status === 'editing' && !b.shoot_ended_at) {
         patch.shoot_ended_at = now(); patch.due_at = addWorkingHours(new Date(), s.sla_hours, s).toISOString();
+        if (balanceOf(b) > 0) logEvent(b.id, 'payment', `Balance of ₹${balanceOf(b)} is now due — pay to unlock your edited files`, 'system');
       }
       update('bookings', b.id, patch);
       logEvent(b.id, 'status', `Status set to “${STATUS[body.status]}”${body.note ? ' — ' + clean(body.note, 200) : ''}`, who);
@@ -818,9 +896,10 @@ app.post('/api/admin/bookings/:code/:action', needAdmin, ah(async (req, res) => 
     }
     case 'cancel': {
       const refundDue = Math.max(0, Math.min(body.refund_amount != null ? int(body.refund_amount) : refundFor(b).amount, b.paid));
+      const giveBack = Boolean(b.credit_used) && !body.keep_plan_shoot;
       update('bookings', b.id, { status: 'cancelled', cancel_reason: clean(body.reason, 300) || 'Cancelled by team',
-        refund_due: refundDue, refund_status: refundDue > 0 ? 'pending' : null, updated_at: now() });
-      logEvent(b.id, 'status', `Cancelled by team. Refund due ₹${refundDue}`, who);
+        refund_due: refundDue, refund_status: refundDue > 0 ? 'pending' : null, ...(giveBack ? { credit_used: 0 } : {}), updated_at: now() });
+      logEvent(b.id, 'status', `Cancelled by team. Refund due ₹${refundDue}${giveBack ? ' · plan shoot returned' : ''}`, who);
       break;
     }
     case 'offline-payment': {
@@ -892,7 +971,8 @@ app.get('/api/admin/calendar', needAdmin, (req, res) => {
 });
 
 app.get('/api/admin/payments', needAdmin, (req, res) => {
-  const rows = db.prepare(`SELECT p.*, b.code, b.contact_name, b.contact_phone FROM payments p JOIN bookings b ON b.id = p.booking_id
+  const rows = db.prepare(`SELECT p.*, COALESCE(b.code, sp.code) code, COALESCE(b.contact_name, c.name) contact_name, COALESCE(b.contact_phone, c.phone) contact_phone
+    FROM payments p LEFT JOIN bookings b ON b.id = p.booking_id LEFT JOIN subscriptions sp ON sp.id = p.subscription_id LEFT JOIN customers c ON c.id = sp.customer_id
     WHERE p.status != 'created' OR p.created_at > ? ORDER BY p.id DESC LIMIT 1000`).all(new Date(Date.now() - 864e5).toISOString());
   res.json({ payments: rows, mode: rzp.configured ? (rzp.live ? 'live' : 'test') : rzp.demo ? 'demo' : 'off' });
 });
@@ -970,6 +1050,74 @@ app.patch('/api/admin/leads/:id', needAdmin, (req, res) => {
   res.json({ ok: true });
 });
 
+// ---------------------------------------------------------------- monthly plans (admin)
+function adminSub(code) {
+  const sp = one('subscriptions', 'WHERE code = ?', [code]);
+  if (!sp) throw fail('Plan not found', 404);
+  return sp;
+}
+function adminSubView(sp) {
+  const c = byId('customers', sp.customer_id);
+  return {
+    ...subView(sp), customer: c ? { id: c.id, name: c.name, phone: c.phone, email: c.email } : null,
+    bookings: all('bookings', 'WHERE subscription_id = ? ORDER BY date DESC', [sp.id]).map((b) => ({
+      code: b.code, date: b.date, start_time: b.start_time, status: b.status, status_label: STATUS[b.status], credit_used: b.credit_used, total: b.total })),
+    payments: all('payments', 'WHERE subscription_id = ? ORDER BY id', [sp.id]),
+  };
+}
+app.get('/api/admin/subscriptions', needAdmin, (req, res) => {
+  const rows = db.prepare(`SELECT sp.*, c.name customer_name, c.phone customer_phone FROM subscriptions sp LEFT JOIN customers c ON c.id = sp.customer_id
+    WHERE sp.status != 'pending_payment' ORDER BY sp.id DESC LIMIT 2000`).all();
+  res.json({ subscriptions: rows.map(subView), plans: all('plans', 'ORDER BY sort, id') });
+});
+app.get('/api/admin/subscriptions/:code', needAdmin, ah((req, res) => res.json({ subscription: adminSubView(adminSub(req.params.code)) })));
+
+// Team records a plan paid by cash / UPI / bank transfer and switches it on.
+app.post('/api/admin/subscriptions', needAdmin, ah((req, res) => {
+  const b = req.body || {};
+  const phone = normPhone(b.phone);
+  if (!phone) throw fail('Customer mobile number is required.');
+  const plan = byId('plans', int(b.plan_id));
+  const pkg = plan && byId('packages', plan.package_id);
+  if (!plan || !pkg) throw fail('Choose a plan.');
+  const amount = b.amount != null && b.amount !== '' ? int(b.amount) : plan.price;
+  if (amount < 0) throw fail('Enter the amount received.');
+  const id = tx(() => {
+    let c = one('customers', 'WHERE phone = ?', [phone]);
+    if (!c) c = byId('customers', insert('customers', { phone, name: clean(b.name, 80), email: clean(b.email, 120), created_at: now() }));
+    const sp = { code: newSubCode(), customer_id: c.id, plan_id: plan.id, plan_name: plan.name, price: plan.price, shoots: plan.shoots,
+      package_id: pkg.id, credit_value: pkg.price, validity_days: plan.validity_days || 30, status: 'pending_payment', created_at: now() };
+    const sid = insert('subscriptions', sp);
+    update('subscriptions', sid, { ...activateSubscription({ ...sp, id: sid }), paid: amount, paid_at: now(), updated_at: now(),
+      cancel_reason: null });
+    if (amount > 0) insert('payments', { subscription_id: sid, kind: 'plan', amount, rzp_order_id: 'offline_' + crypto.randomBytes(6).toString('hex'),
+      rzp_payment_id: clean(b.ref, 80), method: clean(b.method, 30) || 'cash/UPI', status: 'paid', created_at: now(), paid_at: now() });
+    return sid;
+  });
+  res.json({ subscription: adminSubView(byId('subscriptions', id)) });
+}));
+
+app.post('/api/admin/subscriptions/:code/cancel', needAdmin, ah(async (req, res) => {
+  const sp = adminSub(req.params.code);
+  if (sp.status === 'cancelled') throw fail('This plan is already cancelled.');
+  const want = Math.max(0, Math.min(int(req.body?.refund_amount), sp.paid || 0));
+  let left = want;
+  for (const p of all('payments', `WHERE subscription_id = ? AND status = 'paid' ORDER BY id DESC`, [sp.id])) {
+    if (left <= 0) break;
+    const room = p.amount - (p.refund_amount || 0);
+    if (room <= 0) continue;
+    const amt = Math.min(room, left);
+    let rid = 'manual';
+    if (p.rzp_payment_id && !p.rzp_order_id.startsWith('offline_')) rid = (await rzpRefund(p.rzp_payment_id, amt, { subscription: sp.code })).id;
+    update('payments', p.id, { refund_amount: (p.refund_amount || 0) + amt, refund_id: rid, status: (p.refund_amount || 0) + amt >= p.amount ? 'refunded' : 'paid' });
+    left -= amt;
+  }
+  const refunded = want - left;
+  update('subscriptions', sp.id, { status: 'cancelled', paid: (sp.paid || 0) - refunded, updated_at: now(),
+    cancel_reason: [clean(req.body?.reason, 300) || `Cancelled by ${req.admin.name || req.admin.email}`, refunded ? `refunded ₹${refunded}` : ''].filter(Boolean).join(' · ') });
+  res.json({ subscription: adminSubView(byId('subscriptions', sp.id)) });
+}));
+
 // Generic catalogue CRUD
 const CATALOG = {
   event_types: ['slug', 'name', 'category', 'icon', 'blurb', 'shotlist', 'popular', 'quote_only', 'active', 'sort'],
@@ -978,6 +1126,7 @@ const CATALOG = {
   cities: ['name', 'state', 'status', 'areas', 'min_slots', 'sort'],
   coupons: ['code', 'kind', 'value', 'min_amount', 'max_discount', 'expires_on', 'usage_limit', 'first_only', 'active', 'note'],
   showcase: ['title', 'style', 'event', 'category', 'video_url', 'poster', 'duration', 'palette', 'active', 'sort'],
+  plans: ['code', 'name', 'price', 'shoots', 'package_id', 'validity_days', 'tagline', 'perks', 'popular', 'active', 'sort'],
 };
 const pick = (table, body) => Object.fromEntries(Object.entries(body || {}).filter(([k]) => CATALOG[table].includes(k))
   .map(([k, v]) => [k, table === 'showcase' && ['video_url', 'poster'].includes(k) && v && !String(v).startsWith('/') ? link(v, k.replace('_', ' ')) : v]));
@@ -1022,11 +1171,13 @@ const csv = (rows) => {
 app.get('/api/admin/export/:what.csv', needAdmin, (req, res) => {
   const q = {
     bookings: `SELECT b.code, b.status, b.date, b.start_time, b.hours, b.extra_hours, e.name event, p.name package, c.name city, b.area, b.address,
-      b.contact_name, b.contact_phone, b.subtotal, b.discount, b.coupon_code, b.total, b.extra_amount, b.paid, s.name partner, b.payout, b.payout_status,
+      b.contact_name, b.contact_phone, b.subtotal, b.discount, b.coupon_code, b.credit plan_credit, b.total, b.extra_amount, b.paid, s.name partner, b.payout, b.payout_status,
       b.due_at, b.delivered_at, b.created_at FROM bookings b LEFT JOIN event_types e ON e.id = b.event_type_id LEFT JOIN packages p ON p.id = b.package_id
       LEFT JOIN cities c ON c.id = b.city_id LEFT JOIN shooters s ON s.id = b.shooter_id WHERE b.status != 'pending_payment' ORDER BY b.date DESC`,
-    payments: `SELECT b.code, p.kind, p.amount, p.status, p.method, p.rzp_order_id, p.rzp_payment_id, p.refund_amount, p.refund_id, p.paid_at
-      FROM payments p JOIN bookings b ON b.id = p.booking_id WHERE p.status != 'created' ORDER BY p.id DESC`,
+    payments: `SELECT COALESCE(b.code, sp.code) code, p.kind, p.amount, p.status, p.method, p.rzp_order_id, p.rzp_payment_id, p.refund_amount, p.refund_id, p.paid_at
+      FROM payments p LEFT JOIN bookings b ON b.id = p.booking_id LEFT JOIN subscriptions sp ON sp.id = p.subscription_id WHERE p.status != 'created' ORDER BY p.id DESC`,
+    subscriptions: `SELECT sp.code, c.name, c.phone, sp.plan_name, sp.price, sp.shoots, sp.status, sp.starts_on, sp.ends_on, sp.paid, sp.paid_at, sp.cancel_reason
+      FROM subscriptions sp LEFT JOIN customers c ON c.id = sp.customer_id WHERE sp.status != 'pending_payment' ORDER BY sp.id DESC`,
     payouts: `SELECT s.name, s.phone, s.upi, p.amount, p.booking_ids, p.ref, p.note, p.paid_at FROM payouts p JOIN shooters s ON s.id = p.shooter_id ORDER BY p.id DESC`,
     customers: `SELECT c.name, c.phone, c.email, c.created_at, COUNT(b.id) bookings, COALESCE(SUM(b.paid),0) spent FROM customers c
       LEFT JOIN bookings b ON b.customer_id = c.id AND b.status != 'pending_payment' GROUP BY c.id`,

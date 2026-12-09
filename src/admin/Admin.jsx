@@ -3,7 +3,7 @@ import { Routes, Route, NavLink, Link, useLocation } from 'react-router-dom';
 import { useApi, api, I, useConfig } from '../lib.jsx';
 import { Logo, Spinner, Field, useLogout } from '../ui.jsx';
 import { Bookings, BookingDetail, NewBooking, CalendarView } from './Bookings.jsx';
-import { Overview, Partners, PartnerDetail, Customers, Payments, Payouts, Reviews, Leads, Catalog, Settings } from './More.jsx';
+import { Overview, Partners, PartnerDetail, Customers, Payments, Payouts, Reviews, Leads, Catalog, Settings, Subscriptions } from './More.jsx';
 
 export default function Admin() {
   const { data, loading, reload } = useApi('/admin/me');
@@ -62,6 +62,7 @@ function Shell({ me }) {
         <L to="/admin/leads" icon={I.Inbox} badge={k.leads_new}>Leads & waitlist</L>
         <L to="/admin/reviews" icon={I.Star}>Reviews</L>
         <div className="grp">Money</div>
+        <L to="/admin/plans" icon={I.Ticket}>Monthly plans</L>
         <L to="/admin/payments" icon={I.CreditCard} badge={k.refunds_pending}>Payments</L>
         <L to="/admin/payouts" icon={I.Wallet}>Partner payouts</L>
         <div className="grp">Setup</div>
@@ -88,6 +89,7 @@ function Shell({ me }) {
           <Route path="leads" element={<Leads />} />
           <Route path="reviews" element={<Reviews />} />
           <Route path="payments" element={<Payments />} />
+          <Route path="plans" element={<Subscriptions />} />
           <Route path="payouts" element={<Payouts />} />
           <Route path="catalog" element={<Catalog />} />
           <Route path="settings" element={<Settings me={me} />} />

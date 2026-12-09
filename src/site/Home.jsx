@@ -3,10 +3,11 @@ import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useConfig, inr, I, EvIcon, istToday, addDays, api, useToast } from '../lib.jsx';
 import { SiteShell, Footer } from '../ui.jsx';
 import { Reel, EditsStrip } from './Reel.jsx';
+import { PlanCards } from './Plans.jsx';
 
 export default function Home() {
   const cfg = useConfig();
-  const { settings: s, events, packages, cities, showcase, reviews } = cfg;
+  const { settings: s, events, packages, cities, showcase, reviews, plans = [] } = cfg;
   const nav = useNavigate();
   const loc = useLocation();
   const live = cities.filter((c) => c.status === 'live');
@@ -119,6 +120,19 @@ export default function Home() {
         </div>
       </section>
 
+      {plans.length > 0 && (
+        <section className="section" id="plans">
+          <div className="wrap">
+            <div className="section-head">
+              <div><div className="eyebrow">Monthly plans</div><h2>Shoot every week. Pay once a month.</h2>
+                <p>For brands, cafés and creators who need fresh content all the time. Each shoot is a full {plans[0]?.package?.name} shoot.</p></div>
+            </div>
+            <PlanCards plans={plans} onPick={() => nav('/plans')} />
+            <p className="small muted mt center"><Link to="/plans" className="link">How plans work</Link></p>
+          </div>
+        </section>
+      )}
+
       {/* EDITS */}
       <section className="section" id="edits"><div className="wrap"><EditsStrip sub="Tell us your style while booking — or send a reel you love and we’ll match it. Tap to watch with sound." /></div></section>
 
@@ -128,7 +142,7 @@ export default function Home() {
           <div className="section-head"><div><div className="eyebrow">How it works</div><h2>Booked in a minute. Posted by tomorrow.</h2></div></div>
           <div className="steps">
             {[
-              ['Book in 60 seconds', `Choose your event, hours and time. Pay online — in full, or ${inr(s.advance_amount)} now and the rest later.`],
+              ['Book in 60 seconds', `Choose your event, hours and time. Pay online — in full, or ${inr(s.advance_amount)} now and the rest after the shoot.`],
               ['Your creator arrives', 'A verified creator is assigned and shared with you. They start the shoot only after you share your 4-digit start code.'],
               [`Delivered in ${s.sla_hours} working hours`, 'Edited reels, photos and films land in your bookings page — download, share, post. One revision is free.'],
             ].map(([t, d], i) => (
@@ -173,7 +187,7 @@ export default function Home() {
               ['What exactly do I get?', 'Edited reels, edited photos and a highlight video (as per your package), plus every raw photo and clip. Everything comes as download links in your bookings page.'],
               [`Is it really ${s.sla_hours} hours?`, `Yes — ${s.sla_hours} working hours from when the shoot ends. Working hours are ${s.work_start}–${s.work_end}, every day. So an evening party is usually delivered by the next evening.`],
               ['What camera do creators use?', 'A mirrorless camera for photos and video plus a flagship phone and gimbal for reels. Add the cinema kit for full-frame cameras and lights.'],
-              ['Can I pay only part now?', s.allow_advance ? `Yes. Pay ${inr(s.advance_amount)} to confirm and the balance any time before delivery.` : 'Full payment confirms your booking.'],
+              ['Can I pay only part now?', s.allow_advance ? `Yes. Pay ${inr(s.advance_amount)} to confirm and the rest once your shoot is complete. Edited files unlock when the balance is paid.` : 'Full payment confirms your booking.'],
               ['What if the event runs longer?', 'Your creator can stay on. Extra time is charged per hour and added to your balance — you’ll see it in your bookings page.'],
               ['Can I cancel or reschedule?', `Reschedule free once, up to ${s.reschedule_cutoff_hours} hours before. Cancel ${s.cancel_full_refund_hours}+ hours before for a full refund, ${s.cancel_half_refund_hours}–${s.cancel_full_refund_hours} hours before for 50%.`],
             ].map(([qq, a]) => <details key={qq}><summary>{qq}</summary><p>{a}</p></details>)}

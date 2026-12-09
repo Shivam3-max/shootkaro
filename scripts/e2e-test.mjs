@@ -101,6 +101,9 @@ ok(ver.data.booking?.balance === 3198, 'balance due shown', ver.data.booking?.ba
 ok(ver.data.booking?.start_otp === null, 'start code hidden until a creator is assigned');
 const verAgain = await cust('/api/payments/verify', { method: 'POST', body: { order_id: pay.data.order_id, payment_id: 'pay_demo_1', signature: 'demo' } });
 ok(verAgain.data.booking?.paid === 999, 'verifying twice does not double-count payment');
+const earlyBal = await cust(`/api/my/bookings/${code}/pay`, { method: 'POST' });
+ok(earlyBal.status === 400 && /after|complete/i.test(earlyBal.data.error), 'balance cannot be paid before the shoot is complete', JSON.stringify(earlyBal.data));
+ok((await cust(`/api/my/bookings/${code}`)).data.booking?.balance_due_now === false, 'balance not yet due before the shoot');
 const coupon2 = await cust('/api/quote', { method: 'POST', body: { package_id: pkg.id, coupon_code: 'FIRST300' } });
 ok(coupon2.data.couponError, 'first-booking coupon refused on second booking');
 const brief = await cust(`/api/my/bookings/${code}`, { method: 'PATCH', body: { music: 'Arijit songs', guests: '40' } });
@@ -177,6 +180,7 @@ ok(raw.data.job?.raw_links?.[0]?.host === 'WeTransfer', 'raw footage link upload
 section('Delivery, balance, revision, review');
 const afterShoot = (await cust(`/api/my/bookings/${code}`)).data.booking;
 ok(afterShoot.balance === 3198 + 999, 'extra hour added to customer balance', afterShoot.balance);
+ok(afterShoot.balance_due_now === true && afterShoot.events.some((e) => /now due/.test(e.text)), 'balance becomes due when the shoot ends');
 const dlv = await admin(`/api/admin/bookings/${code}/deliver`, { method: 'POST', body: { links: ['https://drive.google.com/drive/folders/final1'] } });
 ok(dlv.data.booking?.status === 'delivered', 'admin delivers final files');
 let cb = (await cust(`/api/my/bookings/${code}`)).data.booking;
@@ -283,6 +287,68 @@ await cust(`/api/my/bookings/${pac.data.booking.code}/cancel`, { method: 'POST' 
 const pacPaid = await cust('/api/payments/verify', { method: 'POST', body: { order_id: pacOrder.data.order_id, payment_id: 'pay_demo_9', signature: 'demo' } });
 ok(pacPaid.data.booking?.status === 'cancelled' && pacPaid.data.booking?.refund_due === 2999 && pacPaid.data.booking?.refund_status === 'pending',
   'payment on a cancelled booking is flagged for refund', JSON.stringify(pacPaid.data.booking && { s: pacPaid.data.booking.status, r: pacPaid.data.booking.refund_due, rs: pacPaid.data.booking.refund_status }));
+
+section('Monthly plans');
+ok(cfg.plans?.length === 3, 'config lists 3 monthly plans');
+const [basic, pro, max] = ['basic', 'pro', 'max'].map((c) => cfg.plans.find((p) => p.code === c));
+ok(basic?.price === 5000 && basic.shoots === 3 && pro?.price === 10000 && pro.shoots === 7 && max?.price === 15000 && max.shoots === 12,
+  'plans: Basic ₹5,000/3 · Pro ₹10,000/7 · Max ₹15,000/12');
+ok(basic.package?.name === 'Essential' && basic.package.hours === 2, 'each plan shoot covers the 2-hr Essential package');
+ok((await anon('/api/my/subscriptions', { method: 'POST', body: { plan_id: basic.id } })).status === 401, 'buying a plan requires login');
+const cust3 = client();
+await otpLogin(cust3, '9876500003', 'customer', 'Chirag Brand');
+const sub1 = (await cust3('/api/my/subscriptions', { method: 'POST', body: { plan_id: basic.id } })).data.subscription;
+ok(sub1?.status === 'pending_payment' && /^SP\d{6}$/.test(sub1.code), 'plan checkout created');
+const subOrder = (await cust3(`/api/my/subscriptions/${sub1.code}/pay`, { method: 'POST' })).data;
+ok(subOrder.amount === 500000, 'plan order for ₹5,000', subOrder.amount);
+ok((await cust2('/api/payments/verify', { method: 'POST', body: { order_id: subOrder.order_id, payment_id: 'x', signature: 'demo' } })).status === 404, 'other customer cannot confirm a plan payment');
+const subPaid = (await cust3('/api/payments/verify', { method: 'POST', body: { order_id: subOrder.order_id, payment_id: 'pay_demo_p1', signature: 'demo' } })).data.subscription;
+ok(subPaid?.state === 'active' && subPaid.left === 3 && subPaid.starts_on === ist(0) && subPaid.ends_on === ist(29), 'plan paid → active for 30 days with 3 shoots', JSON.stringify(subPaid && { s: subPaid.state, l: subPaid.left, a: subPaid.starts_on, e: subPaid.ends_on }));
+ok((await cust3(`/api/my/subscriptions/${sub1.code}/pay`, { method: 'POST' })).status === 400, 'a paid plan cannot be paid again');
+const pq = (await cust3('/api/quote', { method: 'POST', body: { package_id: pkg.id, use_plan: true, date: ist(5), coupon_code: 'FIRST300' } })).data;
+ok(pq.credit === 2999 && pq.total === 0 && pq.discount === 0 && pq.plan?.left === 3, 'quote: plan shoot covers Essential, coupon not stacked', JSON.stringify(pq));
+const pqOut = (await cust3('/api/quote', { method: 'POST', body: { package_id: pkg.id, use_plan: true, date: ist(40) } })).data;
+ok(pqOut.plan === null && pqOut.total === 2999, 'no plan credit for a date outside the plan month');
+const planBook = (over) => cust3('/api/bookings', { method: 'POST', body: bookBody({ coupon_code: undefined, addons: [], payment_mode: 'full', use_plan: true, ...over }) });
+const pb1 = (await planBook({ date: ist(5), start_time: '11:00' })).data.booking;
+ok(pb1?.status === 'confirmed' && pb1.total === 0 && pb1.credit === 2999 && pb1.paid === 0 && pb1.plan?.code === sub1.code, 'Essential on a plan is confirmed with nothing to pay', JSON.stringify(pb1 && { s: pb1.status, t: pb1.total, c: pb1.credit }));
+const halfDay = cfg.packages.find((p) => p.code === 'classic');
+const pb2 = (await planBook({ package_id: halfDay.id, date: ist(6), start_time: '11:00' })).data.booking;
+ok(pb2?.status === 'pending_payment' && pb2.total === halfDay.price - 2999, 'bigger package on a plan: pay only the difference', pb2?.total);
+const pb2Order = (await cust3(`/api/my/bookings/${pb2.code}/pay`, { method: 'POST' })).data;
+ok(pb2Order.amount === (halfDay.price - 2999) * 100, 'difference charged in full (no advance on plan bookings)');
+await cust3('/api/payments/verify', { method: 'POST', body: { order_id: pb2Order.order_id, payment_id: 'pay_demo_p2', signature: 'demo' } });
+const pb3 = (await planBook({ date: ist(7), start_time: '11:00' })).data.booking;
+ok(pb3?.status === 'confirmed', 'third plan shoot booked');
+let mySubs = (await cust3('/api/my/subscriptions')).data.subscriptions;
+ok(mySubs[0]?.used === 3 && mySubs[0].left === 0, 'plan shows 3 used, 0 left', JSON.stringify(mySubs[0] && { u: mySubs[0].used, l: mySubs[0].left }));
+const pb4 = await planBook({ date: ist(8), start_time: '11:00' });
+ok(pb4.status === 400 && /no shoots left/.test(pb4.data.error), 'fourth shoot refused when the plan is used up');
+const pbc = (await cust3(`/api/my/bookings/${pb1.code}/cancel`, { method: 'POST', body: { reason: 'moved' } })).data.booking;
+ok(pbc?.status === 'cancelled' && pbc.refund_due === 0, 'plan shoot cancelled (nothing paid, nothing to refund)');
+mySubs = (await cust3('/api/my/subscriptions')).data.subscriptions;
+ok(mySubs[0]?.left === 1, 'cancelling 48h+ ahead returns the shoot to the plan', mySubs[0]?.left);
+const sub2 = (await cust3('/api/my/subscriptions', { method: 'POST', body: { plan_id: pro.id } })).data.subscription;
+const sub2Order = (await cust3(`/api/my/subscriptions/${sub2.code}/pay`, { method: 'POST' })).data;
+const sub2Paid = (await cust3('/api/payments/verify', { method: 'POST', body: { order_id: sub2Order.order_id, payment_id: 'pay_demo_p3', signature: 'demo' } })).data.subscription;
+ok(sub2Paid?.state === 'upcoming' && sub2Paid.starts_on === ist(30) && sub2Paid.ends_on === ist(59), 'renewal bought early starts the day after the current plan ends', JSON.stringify(sub2Paid && { s: sub2Paid.state, a: sub2Paid.starts_on }));
+const pq40 = (await cust3('/api/quote', { method: 'POST', body: { package_id: pkg.id, use_plan: true, date: ist(40) } })).data;
+ok(pq40.plan?.code === sub2.code && pq40.total === 0, 'shoot in the next month uses the renewed plan');
+
+const aSubs = (await admin('/api/admin/subscriptions')).data;
+ok(aSubs.subscriptions?.filter((x) => x.customer_phone === '9876500003').length === 2, 'admin sees the customer’s plans');
+const aDetail = (await admin(`/api/admin/subscriptions/${sub1.code}`)).data.subscription;
+ok(aDetail?.bookings?.length === 3 && aDetail.payments?.length === 1, 'admin plan detail lists its shoots and payment');
+ok((await admin(`/api/admin/bookings/${pb1.code}`)).data.booking?.plan?.code === sub1.code, 'admin booking shows the plan it used');
+const offPlan = (await admin('/api/admin/subscriptions', { method: 'POST', body: { phone: '9876500004', name: 'Offline Gym', plan_id: max.id, method: 'UPI', ref: 'UTR123' } })).data.subscription;
+ok(offPlan?.state === 'active' && offPlan.left === 12 && offPlan.paid === 15000, 'admin records an offline-paid Max plan');
+const cancelled = (await admin(`/api/admin/subscriptions/${offPlan.code}/cancel`, { method: 'POST', body: { refund_amount: 5000, reason: 'Changed mind' } })).data.subscription;
+ok(cancelled?.status === 'cancelled' && cancelled.paid === 10000 && cancelled.payments[0].refund_amount === 5000, 'admin cancels a plan with a partial refund');
+const aPays = (await admin('/api/admin/payments')).data.payments;
+ok(aPays.some((p) => p.code === sub1.code && p.kind === 'plan' && p.contact_phone === '9876500003'), 'plan payments appear in admin payments');
+ok(String((await admin('/api/admin/export/subscriptions.csv')).data).includes(sub1.code), 'plans CSV export');
+ok((await cust('/api/admin/subscriptions')).status === 401, 'customers cannot open admin plans');
+ok((await admin('/api/admin/overview')).data.kpi?.plans_active >= 1, 'overview counts active plans');
 
 section('CSV and admin');
 await anon('/api/leads', { method: 'POST', body: { kind: 'contact', name: '=HYPERLINK("http://evil")', phone: '9876577777' } });

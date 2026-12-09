@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useApi, api, inr, I, EvIcon, fmtDate, fmtTime, fmtDT, useToast, waLink, telLink, safeUrl, useConfig, STATUS_PILL } from '../lib.jsx';
 import { Spinner, Empty, Sheet, Field } from '../ui.jsx';
 import { BookingTable } from './Bookings.jsx';
@@ -29,6 +29,7 @@ export function Overview({ data }) {
         <K label="Partner payouts due" value={inr(k.payouts_due)} to="/admin/payouts" />
         <K label="Refunds pending" value={k.refunds_pending} to="/admin/bookings?status=refunds" alert={k.refunds_pending > 0} />
         <K label="Partner applications" value={k.applications} to="/admin/partners" alert={k.applications > 0} />
+        <K label="Active monthly plans" value={k.plans_active} to="/admin/plans" />
         <K label="Unpaid carts (7d)" value={k.abandoned} to="/admin/bookings?view=abandoned" />
         <K label="Active partners" value={k.partners} to="/admin/partners" />
         <K label="Avg rating" value={k.rating?.n ? `★ ${k.rating.a} (${k.rating.n})` : '—'} to="/admin/reviews" />
@@ -239,7 +240,7 @@ export function Payments() {
       <div className="tbl-wrap mt"><table className="tbl">
         <thead><tr><th>Date</th><th>Booking</th><th>Customer</th><th>Type</th><th>Method</th><th>Razorpay ID</th><th>Status</th><th className="num">Amount</th></tr></thead>
         <tbody>{data.payments.map((p) => (
-          <tr key={p.id} className="click" onClick={() => nav(`/admin/bookings/${p.code}`)}>
+          <tr key={p.id} className="click" onClick={() => nav(p.subscription_id ? `/admin/plans?code=${p.code}` : `/admin/bookings/${p.code}`)}>
             <td className="small">{fmtDT(p.paid_at || p.created_at)}</td><td className="mono small">{p.code}</td><td className="small">{p.contact_name}<div className="tiny muted">{p.contact_phone}</div></td>
             <td className="small">{p.kind}</td><td className="small">{p.method || '—'}{p.demo ? ' (demo)' : ''}</td><td className="mono tiny">{p.rzp_payment_id || p.rzp_order_id}</td>
             <td><span className={'pill ' + (p.status === 'paid' ? 'green' : p.status === 'refunded' ? 'red' : p.status === 'failed' ? 'red' : '')}>{p.status}</span></td>
@@ -282,6 +283,107 @@ export function Payouts() {
   );
 }
 
+// ---------------------------------------------------------------- monthly plans
+const SUB_PILL = { active: 'green', upcoming: 'amber', expired: '', cancelled: 'red' };
+export function Subscriptions() {
+  const { data, loading, reload } = useApi('/admin/subscriptions');
+  const [sp] = useSearchParams();
+  const nav = useNavigate();
+  const toast = useToast();
+  const [state, setState] = useState('all');
+  const [open, setOpen] = useState(null);
+  const [detail, setDetail] = useState(null);
+  const [add, setAdd] = useState(null);
+  const [cancel, setCancel] = useState(null);
+  const view = (code) => { setOpen(code); setDetail(null); api(`/admin/subscriptions/${code}`).then((d) => setDetail(d.subscription)).catch((x) => toast(x.message, true)); };
+  useEffect(() => { if (sp.get('code')) view(sp.get('code')); }, [sp.get('code')]);
+  if (loading && !data) return <Spinner />;
+  const rows = data.subscriptions.filter((x) => state === 'all' || x.state === state);
+  const live = data.subscriptions.filter((x) => x.state === 'active');
+  const saveAdd = async () => {
+    try { const r = await api('/admin/subscriptions', { method: 'POST', body: add }); toast(`${r.subscription.plan_name} plan active for ${r.subscription.customer?.phone}`); setAdd(null); reload(); }
+    catch (x) { toast(x.message, true); }
+  };
+  const doCancel = async () => {
+    try { const r = await api(`/admin/subscriptions/${cancel.code}/cancel`, { method: 'POST', body: cancel }); setDetail(r.subscription); setCancel(null); reload(); toast('Plan cancelled'); }
+    catch (x) { toast(x.message, true); }
+  };
+  return (
+    <>
+      <div className="main-head"><h1>Monthly plans</h1><div className="row">
+        <a className="btn light sm" href="/api/admin/export/subscriptions.csv"><I.Download size={15} /> CSV</a>
+        <button className="btn sm" onClick={() => setAdd({ plan_id: data.plans.find((p) => p.active)?.id, method: 'UPI' })}><I.Plus size={15} /> Record a plan</button></div></div>
+      <div className="kpis">
+        <div className="kpi"><span>Active plans</span><b>{live.length}</b></div>
+        <div className="kpi"><span>Monthly value</span><b>{inr(live.reduce((a, x) => a + x.price, 0))}</b></div>
+        <div className="kpi"><span>Shoots left to deliver</span><b>{live.reduce((a, x) => a + x.left, 0)}</b></div>
+        <div className="kpi"><span>Ending in 7 days</span><b>{live.filter((x) => x.ends_on <= new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10)).length}</b></div>
+      </div>
+      <div className="filters mt"><div className="seg">{['all', 'active', 'upcoming', 'expired', 'cancelled'].map((k) => <button key={k} className={state === k ? 'on' : ''} onClick={() => setState(k)}>{k}</button>)}</div></div>
+      {!rows.length ? <div className="card"><Empty icon={I.Ticket} title="No plans yet" /></div> : (
+        <div className="tbl-wrap"><table className="tbl">
+          <thead><tr><th>Plan</th><th>Customer</th><th>Period</th><th>Shoots</th><th>Status</th><th className="num">Paid</th></tr></thead>
+          <tbody>{rows.map((x) => (
+            <tr key={x.id} className="click" onClick={() => view(x.code)}>
+              <td><b>{x.plan_name}</b><div className="tiny mono muted">{x.code}</div></td>
+              <td className="small">{x.customer_name || '—'}<div className="tiny muted">{x.customer_phone}</div></td>
+              <td className="small">{fmtDate(x.starts_on)} – {fmtDate(x.ends_on)}</td>
+              <td className="small"><b>{x.used}</b> used · {x.left} left <span className="muted">/ {x.shoots}</span></td>
+              <td><span className={'pill ' + (SUB_PILL[x.state] || '')}>{x.state}</span></td>
+              <td className="num">{inr(x.paid)}</td></tr>))}</tbody>
+        </table></div>
+      )}
+      <Sheet open={Boolean(open)} onClose={() => setOpen(null)} title={detail ? `${detail.plan_name} plan · ${detail.code}` : 'Plan'} wide>
+        {!detail ? <Spinner /> : (
+          <div className="stack">
+            <div className="row between"><div><b>{detail.customer?.name || 'Customer'}</b><div className="small muted">{detail.customer?.phone}{detail.customer?.email ? ` · ${detail.customer.email}` : ''}</div></div>
+              <span className={'pill ' + (SUB_PILL[detail.state] || '')}>{detail.state}</span></div>
+            <dl className="kv">
+              <dt>Period</dt><dd>{fmtDate(detail.starts_on, { year: true })} – {fmtDate(detail.ends_on, { year: true })}</dd>
+              <dt>Shoots</dt><dd>{detail.used} used · {detail.left} left of {detail.shoots} ({detail.package?.name}, worth {inr(detail.credit_value)} each)</dd>
+              <dt>Price</dt><dd>{inr(detail.price)} · paid {inr(detail.paid)}</dd>
+              {detail.cancel_reason && <><dt>Note</dt><dd>{detail.cancel_reason}</dd></>}
+            </dl>
+            <div><b>Shoots on this plan</b>
+              {!detail.bookings.length ? <p className="small muted">None booked yet.</p> : (
+                <div className="col mt" style={{ gap: 6 }}>{detail.bookings.map((b) => (
+                  <button key={b.code} className="bk" onClick={() => nav(`/admin/bookings/${b.code}`)}><div className="grow"><b className="mono">{b.code}</b> · {fmtDate(b.date)} {fmtTime(b.start_time)}<div className="tiny muted">{b.status_label}{b.credit_used ? '' : ' · shoot returned to plan'}{b.total ? ` · ${inr(b.total)} extras` : ''}</div></div><I.ChevronRight size={16} /></button>))}</div>
+              )}</div>
+            <div><b>Payments</b>
+              {detail.payments.map((p) => <div key={p.id} className="tiny mt" style={{ padding: '6px 8px', background: '#faf8f4', borderRadius: 8 }}><b>{inr(p.amount)}</b> · {p.status}{p.demo ? ' · demo' : ''} · {p.method || '—'} · {fmtDT(p.paid_at || p.created_at)}<div className="mono muted">{p.rzp_payment_id || p.rzp_order_id}{p.refund_amount ? ` · refunded ${inr(p.refund_amount)}` : ''}</div></div>)}</div>
+            {detail.status !== 'cancelled' && <div className="row"><span className="grow" />
+              <a className="btn light sm" href={waLink(detail.customer?.phone, `Hi ${detail.customer?.name || ''}, your ${detail.plan_name} plan (${detail.code}) has ${detail.left} shoot(s) left and ends on ${fmtDate(detail.ends_on)}. Renew any time at ${location.origin}/plans`)} target="_blank" rel="noreferrer"><I.MessageCircle size={15} /> Remind</a>
+              <button className="btn danger sm" onClick={() => setCancel({ code: detail.code, refund_amount: 0, reason: '' })}>Cancel plan</button></div>}
+          </div>
+        )}
+      </Sheet>
+      <Sheet open={Boolean(cancel)} onClose={() => setCancel(null)} title="Cancel plan">
+        {cancel && <div className="col" style={{ gap: 12 }}>
+          <p className="small muted">No new shoots can be booked on it. Shoots already booked stay as they are.</p>
+          <Field label="Refund to customer ₹ (0 for none)"><input className="input" inputMode="numeric" value={cancel.refund_amount} onChange={(e) => setCancel({ ...cancel, refund_amount: e.target.value.replace(/\D/g, '') })} /></Field>
+          <Field label="Reason"><input className="input" value={cancel.reason} onChange={(e) => setCancel({ ...cancel, reason: e.target.value })} /></Field>
+          <button className="btn danger block" onClick={doCancel}>Cancel plan{Number(cancel.refund_amount) ? ` and refund ${inr(Number(cancel.refund_amount))}` : ''}</button>
+        </div>}
+      </Sheet>
+      <Sheet open={Boolean(add)} onClose={() => setAdd(null)} title="Record a plan paid offline">
+        {add && <div className="col" style={{ gap: 12 }}>
+          <p className="small muted">For plans paid by cash, UPI or bank transfer. It starts today (or after the customer’s current plan ends).</p>
+          <Field label="Plan"><select className="select" value={add.plan_id || ''} onChange={(e) => setAdd({ ...add, plan_id: Number(e.target.value) })}>
+            {data.plans.filter((p) => p.active).map((p) => <option key={p.id} value={p.id}>{p.name} — {inr(p.price)} · {p.shoots} shoots</option>)}</select></Field>
+          <div className="grid2">
+            <Field label="Customer mobile *"><input className="input" inputMode="numeric" maxLength={10} value={add.phone || ''} onChange={(e) => setAdd({ ...add, phone: e.target.value.replace(/\D/g, '') })} /></Field>
+            <Field label="Name"><input className="input" value={add.name || ''} onChange={(e) => setAdd({ ...add, name: e.target.value })} /></Field>
+            <Field label="Amount received ₹"><input className="input" inputMode="numeric" placeholder={String(data.plans.find((p) => p.id === add.plan_id)?.price || '')} value={add.amount ?? ''} onChange={(e) => setAdd({ ...add, amount: e.target.value.replace(/\D/g, '') })} /></Field>
+            <Field label="Method"><select className="select" value={add.method} onChange={(e) => setAdd({ ...add, method: e.target.value })}>{['UPI', 'Cash', 'Bank transfer', 'Card'].map((m) => <option key={m}>{m}</option>)}</select></Field>
+          </div>
+          <Field label="Reference / UTR"><input className="input" value={add.ref || ''} onChange={(e) => setAdd({ ...add, ref: e.target.value })} /></Field>
+          <button className="btn block" onClick={saveAdd} disabled={!/^[6-9]\d{9}$/.test(add.phone || '')}>Activate plan</button>
+        </div>}
+      </Sheet>
+    </>
+  );
+}
+
 // ---------------------------------------------------------------- catalogue editor
 const LIST = (v) => (Array.isArray(v) ? v.join('\n') : v || '');
 const SCHEMA = {
@@ -299,6 +401,9 @@ const SCHEMA = {
   coupons: { title: 'Coupons', cols: ['code', 'kind', 'value', 'used', 'active'], fields: [
     ['code', 'Code'], ['kind', 'Type', 'select', ['flat', 'pct']], ['value', 'Value (₹ or %)', 'num'], ['min_amount', 'Min booking ₹', 'num'], ['max_discount', 'Max discount ₹ (0 = none)', 'num'],
     ['expires_on', 'Expires on', 'date'], ['usage_limit', 'Usage limit (0 = unlimited)', 'num'], ['first_only', 'First booking only', 'bool'], ['active', 'Active', 'bool'], ['note', 'Internal note']] },
+  plans: { title: 'Monthly plans', cols: ['name', 'price', 'shoots', 'validity_days', 'popular', 'active'], fields: [
+    ['name', 'Name'], ['code', 'Code'], ['price', 'Price per month ₹', 'num'], ['shoots', 'Shoots included', 'num'], ['package_id', 'Each shoot covers this package', 'package'],
+    ['validity_days', 'Valid for (days)', 'num'], ['tagline', 'Tagline'], ['perks', 'Benefits (one per line)', 'list'], ['popular', 'Highlight as best value', 'bool'], ['active', 'Active', 'bool'], ['sort', 'Sort order', 'num']] },
   showcase: { title: 'Edit samples', cols: ['title', 'category', 'event', 'video_url', 'active'], fields: [
     ['title', 'Title'], ['category', 'Category', 'select', ['Weddings', 'Events', 'Corporate', 'Brands']], ['style', 'Style description'], ['event', 'Event label'], ['video_url', 'Video link (.mp4 plays inline; Instagram/YouTube opens as link)'], ['poster', 'Poster image URL'],
     ['duration', 'Duration label'], ['palette', 'Preview colours', 'select', ['sunset', 'gold', 'ocean', 'mint', 'rose', 'violet']], ['active', 'Active', 'bool'], ['sort', 'Sort order', 'num']] },
@@ -306,6 +411,7 @@ const SCHEMA = {
 
 export function Catalog() {
   const [table, setTable] = useState('packages');
+  const cfg = useConfig();
   const { data, loading, reload } = useApi(`/admin/catalog/${table}`);
   const [edit, setEdit] = useState(null);
   const toast = useToast();
@@ -315,7 +421,7 @@ export function Catalog() {
     for (const [k, , type] of sc.fields) {
       let v = edit[k];
       if (type === 'list') v = String(v || '').split('\n').map((x) => x.trim()).filter(Boolean);
-      if (type === 'num') v = v === '' || v == null ? 0 : Number(v);
+      if (type === 'num' || type === 'package') v = v === '' || v == null ? 0 : Number(v);
       if (type === 'bool') v = v ? 1 : 0;
       body[k] = v;
     }
@@ -340,6 +446,7 @@ export function Catalog() {
       <div className="main-head"><h1>Events & pricing</h1><button className="btn sm" onClick={() => setEdit({ active: 1 })}><I.Plus size={15} /> Add {sc.title.toLowerCase().replace(/s$/, '')}</button></div>
       <div className="filters"><div className="seg">{Object.entries(SCHEMA).map(([k, v]) => <button key={k} className={table === k ? 'on' : ''} onClick={() => setTable(k)}>{v.title}</button>)}</div></div>
       {table === 'packages' && <p className="small muted" style={{ marginBottom: 12 }}>Margin per package = price − partner payout − your editing cost.</p>}
+      {table === 'plans' && <p className="small muted" style={{ marginBottom: 12 }}>Price changes apply to new purchases only; plans already bought keep their price and shoots.</p>}
       {loading && !data ? <Spinner /> : (
         <div className="tbl-wrap"><table className="tbl">
           <thead><tr>{sc.cols.map((c) => <th key={c}>{c.replace('_', ' ')}</th>)}{table === 'packages' && <th className="num">Gross margin</th>}</tr></thead>
@@ -356,6 +463,7 @@ export function Catalog() {
             {sc.fields.map(([k, label, type, opts]) => (
               <Field key={k} label={type === 'bool' ? null : label}>
                 {type === 'bool' ? <label className="check"><input type="checkbox" checked={Boolean(edit[k])} onChange={(e) => setEdit({ ...edit, [k]: e.target.checked })} />{label}</label>
+                  : type === 'package' ? <select className="select" value={edit[k] || ''} onChange={(e) => setEdit({ ...edit, [k]: Number(e.target.value) })}><option value="" />{cfg.packages.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.hours} hrs · {inr(p.price)})</option>)}</select>
                   : type === 'select' ? <select className="select" value={edit[k] || ''} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })}><option value="" />{opts.map((o) => <option key={o}>{o}</option>)}</select>
                   : type === 'list' ? <textarea className="textarea" rows={5} value={edit[k] || ''} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} />
                   : <input className="input" type={type === 'date' ? 'date' : 'text'} inputMode={type === 'num' ? 'decimal' : undefined} value={edit[k] ?? ''} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} />}

@@ -15,6 +15,16 @@ export const PACKAGES = [
     deliverables: ['3 edited reels', '150+ edited photos', '3–5 min cinematic film', 'All raw photos & clips', 'Delivered in 12 working hours'] },
 ];
 
+// Monthly plans: each shoot credit covers one `package` booking (customers can upgrade and pay the difference).
+export const PLANS = [
+  { code: 'basic', name: 'Basic', price: 5000, shoots: 3, tagline: 'For creators and small brands posting every week',
+    perks: ['3 Essential shoots a month', '2 hrs on site per shoot', 'Reel + 40+ edited photos each', 'Priority creator assignment'] },
+  { code: 'pro', name: 'Pro', price: 10000, shoots: 7, popular: 1, tagline: 'For cafés, gyms and growing brands',
+    perks: ['7 Essential shoots a month', '2 hrs on site per shoot', 'Reel + 40+ edited photos each', 'Priority creator assignment'] },
+  { code: 'max', name: 'Max', price: 15000, shoots: 12, tagline: 'For agencies and multi-outlet businesses',
+    perks: ['12 Essential shoots a month', '2 hrs on site per shoot', 'Reel + 40+ edited photos each', 'Same creator where possible'] },
+];
+
 export const ADDONS = [
   { code: 'extra_hour', name: 'Extra hour', description: 'Extend the shoot by an hour', price: 999, payout: 400, max_qty: 6 },
   { code: 'second_shooter', name: 'Second creator', description: 'One on photos, one on video — nothing missed', price: 1999, payout: 1000, max_qty: 1 },
@@ -133,7 +143,7 @@ export const DEFAULT_SETTINGS = {
 
 export function seed({ reset = false } = {}) {
   if (reset) {
-    for (const t of ['booking_events', 'payments', 'reviews', 'bookings', 'payouts', 'shooter_blocks', 'shooters', 'customers', 'otps', 'leads', 'coupons', 'showcase', 'addons', 'packages', 'event_types', 'cities', 'settings', 'admins']) {
+    for (const t of ['booking_events', 'payments', 'reviews', 'bookings', 'subscriptions', 'plans', 'payouts', 'shooter_blocks', 'shooters', 'customers', 'otps', 'leads', 'coupons', 'showcase', 'addons', 'packages', 'event_types', 'cities', 'settings', 'admins']) {
       db.exec(`DELETE FROM ${t}`);
     }
   }
@@ -143,6 +153,10 @@ export function seed({ reset = false } = {}) {
 
   if (!db.prepare('SELECT COUNT(*) n FROM packages').get().n) {
     PACKAGES.forEach((p, i) => insert('packages', { ...p, popular: p.popular || 0, sort: i }));
+  }
+  if (!db.prepare('SELECT COUNT(*) n FROM plans').get().n) {
+    const pkg = db.prepare(`SELECT id FROM packages WHERE code = 'essential'`).get() || db.prepare('SELECT id FROM packages ORDER BY sort LIMIT 1').get();
+    PLANS.forEach((p, i) => insert('plans', { ...p, popular: p.popular || 0, package_id: pkg?.id, validity_days: 30, sort: i }));
   }
   if (!db.prepare('SELECT COUNT(*) n FROM addons').get().n) {
     ADDONS.forEach((a, i) => insert('addons', { ...a, sort: i }));

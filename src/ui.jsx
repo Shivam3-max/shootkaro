@@ -151,6 +151,7 @@ export function SiteShell({ children, hideTabs }) {
           <Logo sub={cfg.settings.parent ? `by ${cfg.settings.parent}` : null} />
           <nav className="navlinks">
             <Link className="hide-m" to="/#packages">Prices</Link>
+            <Link className="hide-m" to="/plans">Monthly plans</Link>
             <Link className="hide-m" to="/#edits">Our edits</Link>
             <Link className="hide-m" to="/join">Join as creator</Link>
             <Link className="hide-m" to={me ? '/my' : '/login'}>{me ? 'My bookings' : 'Log in'}</Link>
@@ -185,7 +186,7 @@ export function Footer({ noEdits }) {
             <p style={{ marginTop: 12, maxWidth: 320 }}>{s.brand_tagline}</p>
             <p className="tiny" style={{ marginTop: 14, opacity: .6 }}>A {s.parent} company{s.gstin ? ` · GSTIN ${s.gstin}` : ''}</p>
           </div>
-          <div><h4>Book</h4><Link to="/book">Book a shoot</Link><Link to="/#packages">Prices</Link><Link to="/events">All events</Link><Link to="/custom">Weddings & custom quotes</Link></div>
+          <div><h4>Book</h4><Link to="/book">Book a shoot</Link><Link to="/#packages">Prices</Link><Link to="/plans">Monthly plans</Link><Link to="/events">All events</Link><Link to="/custom">Weddings & custom quotes</Link></div>
           <div><h4>Company</h4><Link to="/join">Become a creator partner</Link><Link to="/partner">Partner login</Link><Link to="/contact">Contact us</Link><Link to="/my">My bookings</Link></div>
           <div><h4>Policies</h4><Link to="/terms">Terms of service</Link><Link to="/privacy">Privacy policy</Link><Link to="/refunds">Cancellation & refunds</Link></div>
         </div>

@@ -128,11 +128,18 @@ function loadRzp() {
 }
 /** Opens checkout for a booking. Resolves with the updated booking, rejects on failure/dismiss. */
 export async function payBooking(code, { onDemo } = {}) {
-  const o = await api(`/my/bookings/${code}/pay`, { method: 'POST' });
+  return (await checkoutOrder(`/my/bookings/${code}/pay`, onDemo)).booking;
+}
+/** Pay for a monthly plan; resolves with the activated subscription. */
+export async function paySubscription(code, { onDemo } = {}) {
+  return (await checkoutOrder(`/my/subscriptions/${code}/pay`, onDemo)).subscription;
+}
+async function checkoutOrder(path, onDemo) {
+  const o = await api(path, { method: 'POST' });
   if (o.demo) {
     const ok = await onDemo(o);
     if (!ok) throw new Error('Payment cancelled');
-    return (await api('/payments/verify', { method: 'POST', body: { order_id: o.order_id, payment_id: 'pay_demo_' + Date.now(), signature: 'demo' } })).booking;
+    return api('/payments/verify', { method: 'POST', body: { order_id: o.order_id, payment_id: 'pay_demo_' + Date.now(), signature: 'demo' } });
   }
   await loadRzp();
   return new Promise((resolve, reject) => {
@@ -140,7 +147,7 @@ export async function payBooking(code, { onDemo } = {}) {
       key: o.key, order_id: o.order_id, amount: o.amount, currency: o.currency, name: o.name, description: o.description, prefill: o.prefill,
       theme: { color: '#0E0E10' },
       handler: (r) => api('/payments/verify', { method: 'POST', body: { order_id: r.razorpay_order_id, payment_id: r.razorpay_payment_id, signature: r.razorpay_signature } })
-        .then((d) => resolve(d.booking)).catch(reject),
+        .then(resolve).catch(reject),
       modal: { ondismiss: () => reject(new Error('Payment cancelled')) },
     });
     rz.on('payment.failed', (r) => reject(new Error(r.error?.description || 'Payment failed')));

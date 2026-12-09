@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useConfig, useMe, useApi, api, inr, I, EvIcon, fmtDate, fmtTime, endTime, fmtDT, istToday, addDays, payBooking, useToast, waLink, telLink, safeUrl, icsFor, STATUS_PILL } from '../lib.jsx';
+import { MyPlanCard } from './Plans.jsx';
 import { SiteShell, Footer, OtpLogin, Spinner, Empty, Sheet, Field, useDemoPay, useLogout, Logo } from '../ui.jsx';
 
 export function Login() {
@@ -34,6 +35,7 @@ export function MyBookings() {
 function MyBookingsInner() {
   const { me } = useMe();
   const { data, loading } = useApi('/my/bookings');
+  const { data: subData } = useApi('/my/subscriptions');
   const logout = useLogout('customer');
   const today = istToday();
   const list = data?.bookings || [];
@@ -46,6 +48,7 @@ function MyBookingsInner() {
           <div><h1 style={{ fontSize: 30, fontWeight: 800 }}>My bookings</h1><p className="muted small">+91 {me.phone}{me.name ? ` · ${me.name}` : ''}</p></div>
           <button className="btn ghost sm" onClick={logout}><I.LogOut size={16} /> Log out</button>
         </div>
+        {subData?.subscriptions?.length > 0 && <div className="mt"><MyPlanCard subs={subData.subscriptions} /></div>}
         {loading ? <Spinner /> : !list.length ? (
           <div className="card mt-l"><Empty icon={I.Camera} title="No bookings yet"><Link to="/book" className="btn accent mt">Book your first shoot</Link></Empty></div>
         ) : (
@@ -171,10 +174,16 @@ function BookingViewInner() {
                 <div className="small muted">Expected by {fmtDT(b.due_at)}</div></div></div>
             </div>
           )}
-          {b.balance > 0 && !['pending_payment', 'cancelled'].includes(b.status) && (
+          {b.balance_due_now && (
             <div className="card pad" style={{ borderColor: '#f3c9c6' }}>
-              <div className="row between"><div><b>Balance due {inr(b.balance)}</b><div className="small muted">{b.extra_hours ? `Includes ${b.extra_hours} extra hour(s). ` : ''}Pay before delivery to unlock your files.</div></div>
+              <div className="row between"><div><b>Shoot done — balance due {inr(b.balance)}</b><div className="small muted">{b.extra_hours ? `Includes ${b.extra_hours} extra hour(s). ` : ''}Pay now so your edited files unlock the moment they’re ready.</div></div>
                 <button className="btn accent" onClick={pay} disabled={busy}>Pay {inr(b.balance)}</button></div>
+            </div>
+          )}
+          {b.balance > 0 && !b.balance_due_now && ['confirmed', 'assigned', 'scheduled', 'en_route', 'shooting'].includes(b.status) && (
+            <div className="card pad">
+              <div className="row"><I.Wallet size={22} /><div><b>{inr(b.balance)} due after the shoot</b>
+                <div className="small muted">You’ve paid {inr(b.paid)} to confirm. We’ll ask for the rest once your creator ends the shoot.</div></div></div>
             </div>
           )}
           {['delivered', 'revision', 'completed'].includes(b.status) && (
@@ -244,6 +253,7 @@ function BookingViewInner() {
             <div className="lines mt">
               <div className="row"><span className="muted">Booking amount</span><span>{inr(b.subtotal)}</span></div>
               {b.discount > 0 && <div className="row" style={{ color: 'var(--green)' }}><span>Discount {b.coupon_code}</span><span>−{inr(b.discount)}</span></div>}
+              {b.credit > 0 && <div className="row" style={{ color: 'var(--green)' }}><span>{b.plan?.name} plan shoot</span><span>−{inr(b.credit)}</span></div>}
               {b.extra_amount > 0 && <div className="row"><span className="muted">Extra time ({b.extra_hours} hr)</span><span>{inr(b.extra_amount)}</span></div>}
               <div className="row"><span className="muted">Paid</span><span>{inr(b.paid)}</span></div>
               <div className="row"><b>Balance</b><b>{inr(b.balance)}</b></div>
@@ -360,6 +370,7 @@ function InvoiceInner() {
           {(b.addons || []).map((a) => <tr key={a.code}><td>{a.name}{a.qty > 1 ? ` × ${a.qty}` : ''}</td><td className="num">{inr(a.price * a.qty)}</td></tr>)}
           {b.extra_amount > 0 && <tr><td>Extra time on site ({b.extra_hours} hr)</td><td className="num">{inr(b.extra_amount)}</td></tr>}
           {b.discount > 0 && <tr><td>Discount ({b.coupon_code})</td><td className="num">−{inr(b.discount)}</td></tr>}
+          {b.credit > 0 && <tr><td>Covered by {b.plan?.name} monthly plan ({b.plan?.code})</td><td className="num">−{inr(b.credit)}</td></tr>}
           <tr><td><b>Total (inclusive of applicable taxes)</b></td><td className="num"><b>{inr(b.total + b.extra_amount)}</b></td></tr>
           <tr><td>Paid</td><td className="num">{inr(b.paid)}</td></tr>
           <tr><td>Balance</td><td className="num">{inr(b.balance)}</td></tr>

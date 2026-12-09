@@ -11,7 +11,7 @@ const CAT_ICON = { Celebrations: I.PartyPopper, 'Wedding & Rituals': I.Heart, 'C
 
 export default function Book() {
   const cfg = useConfig();
-  const { settings: s, events, packages, addons: addonList, cities } = cfg;
+  const { settings: s, events, packages, addons: addonList, cities, plans = [] } = cfg;
   const { me, setMe } = useMe();
   const [params] = useSearchParams();
   const nav = useNavigate();
@@ -30,8 +30,12 @@ export default function Book() {
     if (params.get('pkg')) base.pkg = Number(params.get('pkg'));
     if (params.get('city')) base.city = Number(params.get('city'));
     if (params.get('date')) base.date = params.get('date');
+    if (params.get('plan')) { base.use_plan = true; base.payment_mode = 'full'; if (plans[0]?.package_id && !params.get('pkg')) base.pkg = plans[0].package_id; }
     return base;
   });
+  const [subs, setSubs] = useState([]);
+  // Subscribers book on their plan by default; they can switch to paying on the last step.
+  useEffect(() => { if (f.use_plan === undefined && subs.some((x) => ['active', 'upcoming'].includes(x.state) && x.left > 0)) setF((x) => ({ ...x, use_plan: true, payment_mode: 'full', coupon: '' })); }, [subs]);
   const [step, setStep] = useState(() => (params.get('event') ? 1 : 0));
   const [quote, setQuote] = useState(null);
   const [slotData, setSlotData] = useState(null);
@@ -46,6 +50,7 @@ export default function Book() {
   useEffect(() => { sessionStorage.setItem(KEY, JSON.stringify(f)); }, [f]);
   useEffect(() => { if (step < 4 && created) { setCreated(null); sessionStorage.removeItem(KEY + '_code'); } }, [step]);
   useEffect(() => { document.title = `Book a shoot · ${s.brand_name}`; }, [s]);
+  useEffect(() => { if (me) api('/my/subscriptions').then((d) => setSubs(d.subscriptions)).catch(() => {}); }, [me?.id]);
   useEffect(() => { if (me) setF((x) => ({ ...x, contact_name: x.contact_name || me.name || '', contact_phone: x.contact_phone || me.phone, email: x.email || me.email || '' })); }, [me]);
 
   const event = events.find((e) => e.id === Number(f.event));
@@ -57,9 +62,9 @@ export default function Book() {
   // price
   useEffect(() => {
     if (!pkg) return;
-    const t = setTimeout(() => api('/quote', { method: 'POST', body: { package_id: pkg.id, addons: addonArr, coupon_code: f.coupon } }).then(setQuote).catch(() => {}), 120);
+    const t = setTimeout(() => api('/quote', { method: 'POST', body: { package_id: pkg.id, addons: addonArr, coupon_code: f.use_plan ? undefined : f.coupon, use_plan: Boolean(f.use_plan), date: f.date } }).then(setQuote).catch(() => {}), 120);
     return () => clearTimeout(t);
-  }, [f.pkg, JSON.stringify(f.addons), f.coupon, me?.id]);
+  }, [f.pkg, JSON.stringify(f.addons), f.coupon, f.use_plan, f.date, me?.id]);
   // slots
   useEffect(() => {
     if (!f.city || !f.date || !hours) return;
@@ -72,7 +77,9 @@ export default function Book() {
 
   const dates = useMemo(() => Array.from({ length: s.booking_window_days }, (_, i) => addDays(istToday(), i)), [s.booking_window_days]);
   const total = quote?.total ?? pkg?.price ?? 0;
-  const canAdvance = s.allow_advance && total > s.advance_amount;
+  const planSubs = subs.filter((x) => ['active', 'upcoming'].includes(x.state) && x.left > 0);
+  const usingPlan = Boolean(f.use_plan && quote?.plan);
+  const canAdvance = !f.use_plan && s.allow_advance && total > s.advance_amount;
   const payNow = f.payment_mode === 'advance' && canAdvance ? s.advance_amount : total;
 
   const valid = [
@@ -93,7 +100,9 @@ export default function Book() {
   const back = () => { setErr(''); setStep((x) => Math.max(0, x - 1)); window.scrollTo({ top: 0 }); };
 
   const checkout = async () => {
-    setErr(''); setBusy(true);
+    setErr('');
+    if (f.use_plan && !usingPlan) { setErr('Your plan doesn’t cover this date (or has no shoots left). Pick a date inside your plan month, or pay for this shoot.'); return; }
+    setBusy(true);
     try {
       let code = created;
       if (!code) {
@@ -102,9 +111,13 @@ export default function Book() {
           address: f.address, pincode: f.pincode, map_link: f.map_link, date: f.date, start_time: f.time, guests: f.guests,
           contact_name: f.contact_name, contact_phone: f.contact_phone, name: f.contact_name, email: f.email, occasion_for: f.occasion_for,
           notes: f.notes, style: f.style, music: f.music, must_capture: f.must_capture, reference_link: f.reference_link,
-          payment_mode: f.payment_mode, source: params.get('utm_source') || 'web',
+          payment_mode: f.payment_mode, use_plan: Boolean(f.use_plan), source: params.get('utm_source') || 'web',
         } });
         code = r.booking.code;
+        if (r.booking.status !== 'pending_payment') { // fully covered by the plan
+          sessionStorage.removeItem(KEY); sessionStorage.removeItem(KEY + '_code');
+          return nav(`/my/${code}?new=1`);
+        }
         setCreated(code); sessionStorage.setItem(KEY + '_code', code);
       }
       await payBooking(code, { onDemo: askDemo });
@@ -164,6 +177,7 @@ export default function Book() {
               {step === 1 && (
                 <>
                   <div><h1>How long is your {event?.name.toLowerCase()}?</h1><p className="sub">Pick the hours you need us there. Everything is edited and delivered in {s.sla_hours} working hours.</p></div>
+                  {f.use_plan && <div className="note"><I.Ticket size={16} /> Booking on your monthly plan — it covers a {plans[0]?.package?.name || 'standard'} shoot. Pick a bigger package and you only pay the difference.</div>}
                   <div className="pkgs" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))' }}>
                     {packages.map((p) => (
                       <button key={p.id} className={'pkg' + (Number(f.pkg) === p.id ? ' sel' : '')} onClick={() => set({ pkg: p.id })}>
@@ -299,13 +313,24 @@ export default function Book() {
                       <button className="btn ghost xs" onClick={() => setStep(2)}>Edit</button>
                     </div>
                   </div>
+                  {planSubs.length > 0 && (
+                    <div className="col">
+                      <button className={'optcard' + (f.use_plan ? ' on' : '')} onClick={() => set({ use_plan: true, payment_mode: 'full', coupon: '' })} disabled={Boolean(created)}>
+                        <span className="radio" /><span className="grow"><b>Use 1 plan shoot</b><div className="small muted">{planSubs.map((x) => `${x.plan_name}: ${x.left} left, valid till ${fmtDate(x.ends_on)}`).join(' · ')}</div></span>
+                      </button>
+                      <button className={'optcard' + (!f.use_plan ? ' on' : '')} onClick={() => set({ use_plan: false })} disabled={Boolean(created)}>
+                        <span className="radio" /><span className="grow"><b>Pay for this shoot</b><div className="small muted">Keep your plan shoots for later.</div></span>
+                      </button>
+                    </div>
+                  )}
+                  {f.use_plan && quote && !quote.plan && <div className="err">Your plan doesn’t cover {fmtDate(f.date, { weekday: true })} or has no shoots left. <button className="link" onClick={() => setStep(2)}>Change the date</button> or choose “Pay for this shoot”.</div>}
                   <div className="card pad">
                     <PriceLines quote={quote} />
-                    <div className="row mt" style={{ gap: 8 }}>
+                    {!f.use_plan && <div className="row mt" style={{ gap: 8 }}>
                       <input className="input sm" placeholder="Coupon code" value={couponInput} onChange={(e) => setCouponInput(e.target.value.toUpperCase())} disabled={Boolean(created)} />
                       {f.coupon ? <button className="btn light sm" onClick={() => { set({ coupon: '' }); setCouponInput(''); }} disabled={Boolean(created)}>Remove</button>
                         : <button className="btn light sm" onClick={() => set({ coupon: couponInput.trim() })} disabled={!couponInput.trim() || Boolean(created)}>Apply</button>}
-                    </div>
+                    </div>}
                     {quote?.couponError && f.coupon && <div className="err mt" style={{ marginTop: 8 }}>{quote.couponError}</div>}
                     {quote?.coupon && <div className="ok" style={{ marginTop: 8 }}>{quote.coupon} applied — you save {inr(quote.discount)}</div>}
                   </div>
@@ -315,7 +340,7 @@ export default function Book() {
                         <span className="radio" /><span className="grow"><b>Pay full {inr(total)}</b><div className="small muted">Nothing more to pay later.</div></span>
                       </button>
                       <button className={'optcard' + (f.payment_mode === 'advance' ? ' on' : '')} onClick={() => set({ payment_mode: 'advance' })} disabled={Boolean(created)}>
-                        <span className="radio" /><span className="grow"><b>Pay {inr(s.advance_amount)} now to confirm</b><div className="small muted">Pay the remaining {inr(total - s.advance_amount)} before your files are delivered.</div></span>
+                        <span className="radio" /><span className="grow"><b>Pay {inr(s.advance_amount)} now to confirm</b><div className="small muted">Pay the remaining {inr(total - s.advance_amount)} after the shoot is complete.</div></span>
                       </button>
                     </div>
                   )}
@@ -350,13 +375,13 @@ export default function Book() {
         <div className="wrap">
           <div className="grow">
             <div className="amt">{inr(step === 4 ? payNow : total)}</div>
-            <div className="tiny muted">{step === 4 && payNow < total ? `of ${inr(total)} · balance later` : pkg ? `${pkg.name} · ${hours} hrs` : 'All-inclusive'}</div>
+            <div className="tiny muted">{step === 4 && usingPlan ? (payNow ? 'extras · rest on your plan' : '1 plan shoot') : step === 4 && payNow < total ? `of ${inr(total)} · balance after the shoot` : pkg ? `${pkg.name} · ${hours} hrs` : 'All-inclusive'}</div>
           </div>
           {step < 4 ? (
             <button className="btn lg accent" onClick={next} style={{ minWidth: 170 }}>Continue <I.ArrowRight size={18} /></button>
           ) : (
             <button className="btn lg accent" onClick={checkout} disabled={busy || !me} style={{ minWidth: 170 }}>
-              {busy ? 'Opening…' : <><I.Lock size={17} /> Pay {inr(payNow)}</>}
+              {busy ? 'Opening…' : usingPlan && !payNow ? <><I.Check size={17} /> Confirm with plan</> : <><I.Lock size={17} /> Pay {inr(payNow)}</>}
             </button>
           )}
         </div>
@@ -372,6 +397,7 @@ function PriceLines({ quote }) {
     <div className="lines">
       {quote.lines.map((l) => <div className="row" key={l.label}><span className="muted">{l.label}</span><span>{inr(l.amount)}</span></div>)}
       {quote.discount > 0 && <div className="row" style={{ color: 'var(--green)' }}><span>Coupon {quote.coupon}</span><span>−{inr(quote.discount)}</span></div>}
+      {quote.credit > 0 && <div className="row" style={{ color: 'var(--green)' }}><span>{quote.plan?.name} plan shoot</span><span>−{inr(quote.credit)}</span></div>}
       <div className="row" style={{ borderTop: '1px dashed var(--line-2)', paddingTop: 10, marginTop: 4 }}><b>Total</b><span className="total-line">{inr(quote.total)}</span></div>
     </div>
   );

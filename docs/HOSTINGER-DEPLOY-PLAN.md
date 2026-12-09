@@ -22,7 +22,7 @@ The test runs against the production build on a throwaway database, with demo pa
 It needs a **non-production** instance, because it reads the login code the server returns in dev mode. It is in `scripts/e2e-test.mjs`.
 
 **Before the fixes:** 100/102 passed. The 2 security probes failed.
-**After the fixes: 114/114 pass**, including 12 new checks for the fixes.
+**After the fixes: 114/114 pass**, including 12 new checks for the fixes. With monthly plans and the after-shoot balance added: **147/147 pass** (33 new checks).
 
 | Role | Flows verified |
 |---|---|

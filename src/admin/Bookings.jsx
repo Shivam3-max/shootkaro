@@ -235,11 +235,12 @@ export function BookingDetail({ onChange }) {
             <div className="lines mt">
               <div className="row"><span className="muted">Subtotal</span><span>{inr(b.subtotal)}</span></div>
               {b.discount > 0 && <div className="row"><span className="muted">Discount {b.coupon_code}</span><span>−{inr(b.discount)}</span></div>}
+              {b.credit > 0 && <div className="row"><span className="muted">Plan shoot <Link className="link" to={`/admin/plans?code=${b.plan?.code}`}>{b.plan?.code}</Link>{b.credit_used ? '' : ' · returned'}</span><span>−{inr(b.credit)}</span></div>}
               {b.extra_amount > 0 && <div className="row"><span className="muted">Extra time</span><span>{inr(b.extra_amount)}</span></div>}
               <div className="row"><span className="muted">Paid</span><span>{inr(b.paid)}</span></div>
               <div className="row"><b>Balance</b><b style={{ color: b.balance ? 'var(--red)' : undefined }}>{inr(b.balance)}</b></div>
               <div className="row"><span className="muted">Partner payout</span><span>{inr(b.payout)} · {b.payout_status}</span></div>
-              <div className="row"><span className="muted">Margin</span><span>{inr(b.total + b.extra_amount - b.payout)}</span></div>
+              <div className="row"><span className="muted">Margin</span><span>{inr(b.total + b.extra_amount + (b.credit || 0) - b.payout)}</span></div>
             </div>
             <div className="col mt" style={{ gap: 6 }}>
               {b.payments.map((p) => (

@@ -25,7 +25,9 @@ export function Terms() {
       <h3>The service</h3>
       <p>We send a photographer / videographer / reel creator (“creator”) to your venue for the hours you book, then edit and deliver the files listed in your package. Delivery is within {s.sla_hours} working hours ({s.work_start}–{s.work_end}) after the shoot ends, or {s.express_sla_hours} working hours with Express delivery.</p>
       <h3>Booking & payment</h3>
-      <p>A booking is confirmed once payment (full or the advance of {inr(s.advance_amount)}) succeeds. Any balance, including extra time used on site, must be paid before final files are released. Prices are inclusive of applicable taxes.</p>
+      <p>A booking is confirmed once payment (full or the advance of {inr(s.advance_amount)}) succeeds. With the advance option, the balance (including any extra time used on site) becomes due when the shoot is complete, and final files are released once it is paid. Prices are inclusive of applicable taxes.</p>
+      <h3>Monthly plans</h3>
+      <p>A monthly plan is paid in advance and runs for 30 days from payment. It includes the number of shoots shown for the plan; each one covers a standard plan shoot, and a bigger package or add-ons are paid separately. Shoots must be scheduled on dates inside the plan period, and unused shoots do not carry over. Plans do not renew automatically. A plan shoot cancelled at least {s.cancel_full_refund_hours} hours before it starts goes back to the plan; later cancellations use it up. Plan fees are non-refundable once a shoot has been booked on the plan, except where we cancel.</p>
       <h3>On the day</h3>
       <p>Share your 4-digit start code with the creator when they arrive. Please make sure the venue allows photography/videography and that drone use (if booked) is permitted at the location; we may skip drone shots where flying is not legally allowed, with a refund of that add-on. If the event runs past the booked time, extra hours are billed at the listed rate.</p>
       <h3>Content & usage</h3>
