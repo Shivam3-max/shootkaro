@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { useApi, api, inr, I, EvIcon, fmtDate, fmtTime, fmtDT, useToast, waLink, telLink, useConfig, STATUS_PILL } from '../lib.jsx';
+import { useApi, api, inr, I, EvIcon, fmtDate, fmtTime, fmtDT, useToast, waLink, telLink, safeUrl, useConfig, STATUS_PILL } from '../lib.jsx';
 import { Spinner, Empty, Sheet, Field } from '../ui.jsx';
 import { BookingTable } from './Bookings.jsx';
 
@@ -133,7 +133,7 @@ export function PartnerDetail() {
               <dt>Areas</dt><dd>{(s.areas || []).join(', ') || '—'}</dd>
               <dt>Languages</dt><dd>{(s.languages || []).join(', ')}</dd>
               <dt>Vehicle</dt><dd>{s.has_vehicle ? 'Yes' : 'No'}</dd>
-              <dt>Portfolio</dt><dd>{(s.portfolio || []).map((p) => <a key={p} className="link" style={{ display: 'block' }} href={p.startsWith('http') ? p : 'https://' + p} target="_blank" rel="noreferrer">{p}</a>)}</dd>
+              <dt>Portfolio</dt><dd>{(s.portfolio || []).map((p) => <a key={p} className="link" style={{ display: 'block' }} href={safeUrl(p)} target="_blank" rel="noreferrer">{p}</a>)}</dd>
               <dt>Bio</dt><dd>{s.bio || '—'}</dd>
               <dt>UPI</dt><dd>{s.upi || <span className="muted">not added</span>}</dd>
             </dl>

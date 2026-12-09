@@ -60,6 +60,9 @@ CREATE TABLE IF NOT EXISTS admins (
 CREATE TABLE IF NOT EXISTS otps (
   phone TEXT, role TEXT, code_hash TEXT, expires INTEGER, attempts INTEGER DEFAULT 0, PRIMARY KEY (phone, role));
 
+CREATE TABLE IF NOT EXISTS otp_sends (phone TEXT, at INTEGER);
+CREATE INDEX IF NOT EXISTS idx_otp_sends ON otp_sends(phone, at);
+
 CREATE TABLE IF NOT EXISTS bookings (
   id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT UNIQUE, customer_id INTEGER REFERENCES customers(id),
   event_type_id INTEGER, package_id INTEGER, city_id INTEGER, area TEXT, address TEXT, pincode TEXT, map_link TEXT,

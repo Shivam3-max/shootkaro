@@ -1,8 +1,12 @@
 import crypto from 'node:crypto';
 
-const SECRET = process.env.SESSION_SECRET || crypto.createHash('sha256').update('shootkaro-dev-secret:' + (process.env.ADMIN_PASSWORD || '')).digest('hex');
 export const IS_PROD = process.env.NODE_ENV === 'production';
-if (IS_PROD && !process.env.SESSION_SECRET) console.warn('[auth] SESSION_SECRET is not set — set a long random value in .env');
+// In production a missing or short secret would let anyone forge login cookies, so the server refuses to start.
+if (IS_PROD && (process.env.SESSION_SECRET || '').length < 32) {
+  console.error('[auth] SESSION_SECRET must be set to a random value of at least 32 characters (e.g. `openssl rand -hex 48`). Refusing to start.');
+  process.exit(1);
+}
+const SECRET = process.env.SESSION_SECRET || 'shootkaro-local-development-only-secret';
 
 // ---------------------------------------------------------------- passwords
 export function hashPassword(pw) {

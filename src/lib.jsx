@@ -93,6 +93,13 @@ export const until = (iso) => {
   return m < 0 ? txt + ' overdue' : txt + ' left';
 };
 export const waLink = (phone, text = '') => `https://wa.me/${String(phone || '').replace(/\D/g, '').replace(/^(\d{10})$/, '91$1')}${text ? '?text=' + encodeURIComponent(text) : ''}`;
+/** Only http(s) links may become an href — blocks javascript:/data: links typed by users. */
+export const safeUrl = (u) => {
+  const s = String(u || '').trim();
+  if (!s) return undefined;
+  const full = /^[a-z][a-z0-9+.-]*:/i.test(s) ? s : 'https://' + s;
+  return /^https?:\/\//i.test(full) ? full : undefined;
+};
 export const telLink = (phone) => 'tel:+91' + String(phone || '').replace(/\D/g, '').slice(-10);
 
 export function icsFor(b, brand) {

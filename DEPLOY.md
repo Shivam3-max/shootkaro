@@ -1,5 +1,7 @@
 # Putting ShootKaro live on shootkaro.relytask.com
 
+> Deploying on Hostinger Business hosting: follow `docs/HOSTINGER-DEPLOY-PLAN.md` (it replaces this guide for Hostinger).
+
 The app is one Node.js process plus one SQLite file. Any server that runs Node 22.5+ and keeps a file on disk works.
 
 ## 1. Server (recommended: a small VPS, e.g. Hostinger / DigitalOcean / AWS Lightsail, Ubuntu)

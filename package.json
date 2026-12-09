@@ -9,10 +9,12 @@
     "build": "vite build",
     "start": "NODE_ENV=production node --env-file-if-exists=.env server/index.js",
     "seed:reset": "node --env-file-if-exists=.env server/seed.js --reset",
-    "reels": "node --env-file-if-exists=.env scripts/add-reels.mjs"
+    "reels": "node --env-file-if-exists=.env scripts/add-reels.mjs",
+    "backup": "node --env-file-if-exists=.env scripts/backup-db.mjs",
+    "test:e2e": "node scripts/e2e-test.mjs"
   },
   "engines": {
-    "node": ">=22.5"
+    "node": ">=22.13"
   },
   "dependencies": {
     "express": "^4.22.3",

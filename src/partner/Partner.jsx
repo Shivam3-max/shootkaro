@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Routes, Route, Link, NavLink, useParams, useNavigate } from 'react-router-dom';
-import { useApi, api, inr, I, EvIcon, fmtDate, fmtTime, endTime, fmtDT, istToday, addDays, useToast, waLink, telLink, useConfig, STATUS_PILL } from '../lib.jsx';
+import { useApi, api, inr, I, EvIcon, fmtDate, fmtTime, endTime, fmtDT, istToday, addDays, useToast, waLink, telLink, safeUrl, useConfig, STATUS_PILL } from '../lib.jsx';
 import { Logo, OtpLogin, Spinner, Empty, Sheet, Field, useLogout } from '../ui.jsx';
 
 export default function Partner() {
@@ -169,7 +169,7 @@ function Job({ me }) {
           <>
             <b>{j.raw_links.length ? 'Raw files uploaded' : 'Upload raw files'}</b>
             {!j.raw_links.length && <p className="small muted" style={{ margin: '4px 0 12px' }}>Upload ALL photos & clips to WeTransfer or Google Drive (anyone with link can view) and paste the link within {s.raw_upload_hours} hours.</p>}
-            {j.raw_links.map((r, i) => <a key={i} href={r.url} target="_blank" rel="noreferrer" className="bk mt" style={{ padding: 12 }}><I.CloudUpload size={18} /><div className="grow"><b className="small">{r.host}</b><div className="tiny muted">{fmtDT(r.at)}{r.files ? ` · ${r.files} files` : ''}</div></div><I.ExternalLink size={15} /></a>)}
+            {j.raw_links.map((r, i) => <a key={i} href={safeUrl(r.url)} target="_blank" rel="noreferrer" className="bk mt" style={{ padding: 12 }}><I.CloudUpload size={18} /><div className="grow"><b className="small">{r.host}</b><div className="tiny muted">{fmtDT(r.at)}{r.files ? ` · ${r.files} files` : ''}</div></div><I.ExternalLink size={15} /></a>)}
             <button className={'btn mt ' + (j.raw_links.length ? 'light sm' : 'accent big-action')} onClick={() => setSheet('raw')}>{j.raw_links.length ? 'Add another link' : 'Paste upload link'}</button>
           </>
         )}
@@ -180,7 +180,7 @@ function Job({ me }) {
           <b>Venue & contact</b>
           <p className="mt" style={{ marginTop: 6 }}>{j.address}{j.area ? `, ${j.area}` : ''}, {j.city?.name} {j.pincode}</p>
           <div className="row wrapx mt">
-            <a className="btn light sm" href={j.map_link || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${j.address} ${j.area || ''} ${j.city?.name || ''} ${j.pincode || ''}`)}`} target="_blank" rel="noreferrer"><I.MapPin size={15} /> Directions</a>
+            <a className="btn light sm" href={safeUrl(j.map_link) || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${j.address} ${j.area || ''} ${j.city?.name || ''} ${j.pincode || ''}`)}`} target="_blank" rel="noreferrer"><I.MapPin size={15} /> Directions</a>
             {j.contact_phone && <><a className="btn light sm" href={telLink(j.contact_phone)}><I.Phone size={15} /> {j.contact_name}</a>
               <a className="btn light sm" href={waLink(j.contact_phone, `Hi ${j.contact_name}, I'm ${me.name}, your ${s.brand_name} creator for ${fmtDate(j.date)}.`)} target="_blank" rel="noreferrer"><I.MessageCircle size={15} /> WhatsApp</a></>}
           </div>
@@ -198,7 +198,7 @@ function Job({ me }) {
           {j.style && <><dt>Style</dt><dd>{j.style}</dd></>}
           {j.music && <><dt>Music</dt><dd>{j.music}</dd></>}
           {j.must_capture && <><dt>Must capture</dt><dd style={{ fontWeight: 700 }}>{j.must_capture}</dd></>}
-          {j.reference_link && <><dt>Reference</dt><dd><a className="link" href={j.reference_link} target="_blank" rel="noreferrer">Open</a></dd></>}
+          {j.reference_link && <><dt>Reference</dt><dd><a className="link" href={safeUrl(j.reference_link)} target="_blank" rel="noreferrer">Open</a></dd></>}
           {j.notes && <><dt>Notes</dt><dd>{j.notes}</dd></>}
           <dt>Client gets</dt><dd>{j.package?.deliverables?.join(' · ')}</dd>
         </dl>

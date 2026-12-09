@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { useConfig, useMe, useApi, api, inr, I, EvIcon, fmtDate, fmtTime, endTime, fmtDT, istToday, addDays, payBooking, useToast, waLink, telLink, icsFor, STATUS_PILL } from '../lib.jsx';
+import { useConfig, useMe, useApi, api, inr, I, EvIcon, fmtDate, fmtTime, endTime, fmtDT, istToday, addDays, payBooking, useToast, waLink, telLink, safeUrl, icsFor, STATUS_PILL } from '../lib.jsx';
 import { SiteShell, Footer, OtpLogin, Spinner, Empty, Sheet, Field, useDemoPay, useLogout, Logo } from '../ui.jsx';
 
 export function Login() {
@@ -183,7 +183,7 @@ function BookingViewInner() {
               {b.deliverables_locked ? <p className="small muted mt">Pay the balance above to unlock your download links.</p> : (
                 <div className="col mt">
                   {b.deliverables.map((d, i) => (
-                    <a key={i} href={d.url} target="_blank" rel="noreferrer" className="bk"><span className="ic"><I.Download size={20} /></span>
+                    <a key={i} href={safeUrl(d.url)} target="_blank" rel="noreferrer" className="bk"><span className="ic"><I.Download size={20} /></span>
                       <div className="grow"><b>{d.label}</b><div className="tiny muted">{new URL(d.url).hostname}</div></div><I.ExternalLink size={16} /></a>
                   ))}
                   <p className="tiny muted">Download soon — links may expire after 30 days.</p>
@@ -227,12 +227,12 @@ function BookingViewInner() {
             <dl className="kv mt">
               <dt>Package</dt><dd>{b.package?.name} · {b.total_hours} hrs</dd>
               {b.addons?.length > 0 && <><dt>Add-ons</dt><dd>{b.addons.map((a) => (a.qty > 1 ? `${a.name} × ${a.qty}` : a.name)).join(', ')}</dd></>}
-              <dt>Venue</dt><dd>{b.address}{b.area ? `, ${b.area}` : ''}, {b.city?.name} {b.pincode}{b.map_link && <> · <a className="link" href={b.map_link} target="_blank" rel="noreferrer">Map</a></>}</dd>
+              <dt>Venue</dt><dd>{b.address}{b.area ? `, ${b.area}` : ''}, {b.city?.name} {b.pincode}{b.map_link && <> · <a className="link" href={safeUrl(b.map_link)} target="_blank" rel="noreferrer">Map</a></>}</dd>
               <dt>Contact</dt><dd>{b.contact_name} · {b.contact_phone}</dd>
               {b.style && <><dt>Style</dt><dd>{b.style}</dd></>}
               {b.music && <><dt>Music</dt><dd>{b.music}</dd></>}
               {b.must_capture && <><dt>Must capture</dt><dd>{b.must_capture}</dd></>}
-              {b.reference_link && <><dt>Reference</dt><dd><a className="link" href={b.reference_link} target="_blank" rel="noreferrer">Open link</a></dd></>}
+              {b.reference_link && <><dt>Reference</dt><dd><a className="link" href={safeUrl(b.reference_link)} target="_blank" rel="noreferrer">Open link</a></dd></>}
               {b.notes && <><dt>Notes</dt><dd>{b.notes}</dd></>}
               <dt>Deliverables</dt><dd>{b.package?.deliverables?.join(' · ')}</dd>
             </dl>

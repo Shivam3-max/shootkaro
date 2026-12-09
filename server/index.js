@@ -18,11 +18,53 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, '..');
 const PORT = Number(process.env.API_PORT || process.env.PORT || 3891);
 
+// Production must be able to take payments and send login codes; otherwise the site looks fine but nobody can use it.
+if (IS_PROD) {
+  const env = process.env, problems = [];
+  if (!rzp.configured) problems.push('RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET are required.');
+  if (!env.RAZORPAY_WEBHOOK_SECRET) problems.push('RAZORPAY_WEBHOOK_SECRET is required (backup payment confirmation).');
+  const otp = env.OTP_PROVIDER || 'console';
+  if (otp === 'msg91' && !(env.MSG91_AUTHKEY && env.MSG91_TEMPLATE_ID)) problems.push('OTP_PROVIDER=msg91 needs MSG91_AUTHKEY and MSG91_TEMPLATE_ID.');
+  else if (otp === 'twilio_whatsapp' && !(env.TWILIO_ACCOUNT_SID && env.TWILIO_AUTH_TOKEN && env.TWILIO_WHATSAPP_FROM)) problems.push('OTP_PROVIDER=twilio_whatsapp needs the TWILIO_* values.');
+  else if (!['msg91', 'twilio_whatsapp'].includes(otp)) problems.push('OTP_PROVIDER must be msg91 or twilio_whatsapp in production (console only prints codes to the log).');
+  if (problems.length) {
+    console.error('[startup] Not starting — fix .env:\n - ' + problems.join('\n - '));
+    process.exit(1);
+  }
+}
+
 seed();
 
 const app = express();
-app.set('trust proxy', 1);
+// Number of proxies in front of the app (Hostinger / nginx = 1). Rate limits key on the client IP this yields.
+const TRUST = process.env.TRUST_PROXY;
+app.set('trust proxy', TRUST === undefined ? 1 : /^\d+$/.test(TRUST) ? Number(TRUST) : TRUST === 'true' ? true : TRUST === 'false' ? false : TRUST);
 app.disable('x-powered-by');
+
+// Security headers. The CSP allows only this site, Razorpay checkout and Google Fonts; media may come from any https host (sample reels).
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self' https://checkout.razorpay.com",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src 'self' data: https://fonts.gstatic.com",
+  "img-src 'self' data: blob: https:",
+  "media-src 'self' blob: https:",
+  "connect-src 'self' https://api.razorpay.com https://lumberjack.razorpay.com",
+  "frame-src https://api.razorpay.com https://checkout.razorpay.com",
+  "object-src 'none'", "base-uri 'self'", "form-action 'self'", "frame-ancestors 'none'",
+].join('; ');
+app.use((req, res, next) => {
+  res.set({
+    'Content-Security-Policy': CSP,
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(self "https://checkout.razorpay.com" "https://api.razorpay.com")',
+    'Cross-Origin-Opener-Policy': 'same-origin-allow-popups',
+  });
+  if (IS_PROD) res.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  next();
+});
 
 // Razorpay webhook needs the raw body, so it is registered before express.json()
 app.post('/api/razorpay/webhook', express.raw({ type: '*/*', limit: '1mb' }), (req, res) => {
@@ -43,6 +85,16 @@ app.use(express.json({ limit: '1mb' }));
 // ---------------------------------------------------------------- helpers
 const clean = (v, max = 500) => (typeof v === 'string' ? v.trim().slice(0, max) : v ?? null);
 const int = (v, d = 0) => (Number.isFinite(Number(v)) ? Math.round(Number(v)) : d);
+/** A web link typed by a user: empty → null, "insta.com/x" → "https://insta.com/x", anything not http(s) (javascript:, data:…) → error. */
+const link = (v, label = 'link', max = 600) => {
+  const s = clean(v, max);
+  if (!s) return null;
+  const u = /^[a-z][a-z0-9+.-]*:/i.test(s) ? s : 'https://' + s.replace(/^\/+/, '');
+  let ok = false;
+  try { const p = new URL(u); ok = ['http:', 'https:'].includes(p.protocol) && p.hostname.includes('.'); } catch {}
+  if (!ok) throw fail(`Please enter a valid web ${label} (starting with https://).`);
+  return u;
+};
 const ah = (fn) => (req, res, next) => Promise.resolve().then(() => fn(req, res, next)).catch((e) => {
   if (!e.status) console.error(e);
   res.status(e.status || 400).json({ error: e.message || 'Something went wrong' });
@@ -126,12 +178,18 @@ function markPaid(orderId, paymentId, method, via) {
     const b = byId('bookings', pay.booking_id);
     const paid = (b.paid || 0) + pay.amount;
     const patch = { paid, updated_at: now() };
+    if (b.status === 'cancelled') {
+      // Paid on an old checkout after the booking was cancelled: keep it cancelled and flag the money for refund.
+      patch.refund_due = (b.refund_due || 0) + pay.amount;
+      patch.refund_status = 'pending';
+    }
     if (b.status === 'pending_payment') {
       patch.status = 'confirmed';
       if (b.coupon_code) db.prepare('UPDATE coupons SET used = used + 1 WHERE code = ?').run(b.coupon_code);
     }
     update('bookings', b.id, patch);
     logEvent(b.id, 'payment', `Payment of ₹${pay.amount} received (${pay.kind}${pay.demo ? ', demo' : ''})`, via);
+    if (b.status === 'cancelled') logEvent(b.id, 'status', `Payment arrived after cancellation — ₹${pay.amount} marked for refund`, 'system');
     if (b.status === 'pending_payment') logEvent(b.id, 'status', 'Booking confirmed', 'system');
     return byId('payments', pay.id);
   });
@@ -193,7 +251,7 @@ app.post('/api/join', limit(5, 60000), ah((req, res) => {
   const arr = (v, n = 20) => (Array.isArray(v) ? v.map((x) => clean(String(x), 200)).filter(Boolean).slice(0, n) : []);
   insert('shooters', {
     name: clean(b.name, 80), phone, email: clean(b.email, 120), city_id: int(b.city_id), areas: arr(b.areas),
-    skills: arr(b.skills), languages: arr(b.languages), portfolio: arr(b.portfolio, 6),
+    skills: arr(b.skills), languages: arr(b.languages), portfolio: arr(b.portfolio, 6).map((u) => link(u, 'portfolio link')),
     gear: { camera: clean(b.gear?.camera, 120), phone: clean(b.gear?.phone, 120), lenses: clean(b.gear?.lenses, 200),
       extras: arr(b.gear?.extras), editing: clean(b.gear?.editing, 120) },
     experience: clean(b.experience, 40), bio: clean(b.bio, 1000), has_vehicle: b.has_vehicle ? 1 : 0,
@@ -208,6 +266,18 @@ app.post('/api/auth/otp', limit(5, 60000), ah(async (req, res) => {
   const phone = normPhone(req.body.phone);
   if (!phone) throw fail('Enter a valid 10-digit Indian mobile number.');
   if (role === 'shooter' && !one('shooters', 'WHERE phone = ?', [phone])) throw fail('No partner account for this number. Apply on the Join page first.');
+  // Each code costs money to send: limit per number (30 s apart, 5 an hour) and per day overall.
+  const t = Date.now();
+  const last = db.prepare('SELECT MAX(at) at, COUNT(*) n FROM otp_sends WHERE phone = ? AND at > ?').get(phone, t - 3600000);
+  if (last.at && t - last.at < 30000) throw fail(`Please wait ${Math.ceil((30000 - (t - last.at)) / 1000)} seconds before asking for a new code.`, 429);
+  if (last.n >= 5) throw fail('Too many codes requested for this number. Please try again in an hour.', 429);
+  const cap = Number(process.env.OTP_DAILY_CAP) || 1000;
+  if (db.prepare('SELECT COUNT(*) n FROM otp_sends WHERE at > ?').get(t - 864e5).n >= cap) {
+    console.error('[otp] daily cap reached', cap);
+    throw fail('Login codes are temporarily unavailable. Please contact support.', 503);
+  }
+  db.prepare('DELETE FROM otp_sends WHERE at < ?').run(t - 2 * 864e5);
+  db.prepare('INSERT INTO otp_sends (phone, at) VALUES (?, ?)').run(phone, t);
   const code = String(crypto.randomInt(100000, 999999));
   db.prepare(`INSERT INTO otps (phone, role, code_hash, expires, attempts) VALUES (?, ?, ?, ?, 0)
     ON CONFLICT(phone, role) DO UPDATE SET code_hash = excluded.code_hash, expires = excluded.expires, attempts = 0`)
@@ -281,12 +351,12 @@ app.post('/api/bookings', needCustomer, limit(10, 60000), ah((req, res) => {
 
   const id = insert('bookings', {
     code: newCode(), customer_id: req.customer.id, event_type_id: ev.id, package_id: q.pkg.id, city_id: city.id,
-    area: clean(b.area, 80), address: clean(b.address, 400), pincode: clean(b.pincode, 6), map_link: clean(b.map_link, 400),
+    area: clean(b.area, 80), address: clean(b.address, 400), pincode: clean(b.pincode, 6), map_link: link(b.map_link, 'map link', 400),
     date, start_time: start, hours: q.hours, addons: q.addons, guests: clean(b.guests, 20),
     contact_name: clean(b.contact_name, 80) || clean(b.name, 80) || req.customer.name, contact_phone: phone,
     contact_email: clean(b.email, 120) || req.customer.email, occasion_for: clean(b.occasion_for, 120),
     notes: clean(b.notes, 1500), style: clean(b.style, 80), music: clean(b.music, 200), must_capture: clean(b.must_capture, 1500),
-    reference_link: clean(b.reference_link, 400), subtotal: q.subtotal, discount: q.discount, coupon_code: q.coupon,
+    reference_link: link(b.reference_link, 'reference link', 400), subtotal: q.subtotal, discount: q.discount, coupon_code: q.coupon,
     total: q.total, payment_mode: mode, payout: q.payout, start_otp: otp4(), status: 'pending_payment',
     source: clean(b.source, 60) || 'web', created_at: now(), updated_at: now(),
   });
@@ -333,7 +403,7 @@ app.patch('/api/my/bookings/:code', needCustomer, ah((req, res) => {
   const f = req.body || {};
   const patch = {};
   for (const [k, n] of [['notes', 1500], ['must_capture', 1500], ['style', 80], ['music', 200], ['reference_link', 400], ['map_link', 400], ['guests', 20]]) {
-    if (k in f) patch[k] = clean(f[k], n);
+    if (k in f) patch[k] = k.endsWith('_link') ? link(f[k], k === 'map_link' ? 'map link' : 'reference link', n) : clean(f[k], n);
   }
   update('bookings', b.id, { ...patch, updated_at: now() });
   logEvent(b.id, 'brief', 'Shoot brief updated', 'customer');
@@ -397,7 +467,8 @@ app.post('/api/my/bookings/:code/reschedule', needCustomer, ah((req, res) => {
   const date = clean(req.body.date, 10), start = clean(req.body.start_time, 5);
   const sl = slots({ city_id: b.city_id, date, hours: b.hours, exclude_id: b.id });
   if (!sl.open || !sl.slots.find((x) => x.time === start && x.available)) throw fail('That slot is not available.');
-  const keepShooter = b.shooter_id && !db.prepare('SELECT 1 FROM shooter_blocks WHERE shooter_id = ? AND date = ?').get(b.shooter_id, date);
+  const keepShooter = b.shooter_id && !db.prepare('SELECT 1 FROM shooter_blocks WHERE shooter_id = ? AND date = ?').get(b.shooter_id, date)
+    && !clash(b.shooter_id, { ...b, date, start_time: start });
   update('bookings', b.id, {
     date, start_time: start, rescheduled: b.rescheduled + 1, updated_at: now(),
     ...(keepShooter ? {} : { shooter_id: null, status: 'confirmed' }),
@@ -458,7 +529,7 @@ app.get('/api/partner/me', needShooter, (req, res) => {
   const p = req.shooter;
   res.json({ shooter: { ...p, admin_notes: undefined, city: byId('cities', p.city_id)?.name } });
 });
-app.patch('/api/partner/me', needShooter, (req, res) => {
+app.patch('/api/partner/me', needShooter, ah((req, res) => {
   const b = req.body || {};
   const arr = (v, n = 20) => (Array.isArray(v) ? v.map((x) => clean(String(x), 200)).filter(Boolean).slice(0, n) : undefined);
   const patch = {};
@@ -467,11 +538,11 @@ app.patch('/api/partner/me', needShooter, (req, res) => {
   if ('bio' in b) patch.bio = clean(b.bio, 1000);
   if (arr(b.areas)) patch.areas = arr(b.areas);
   if (arr(b.skills)) patch.skills = arr(b.skills);
-  if (arr(b.portfolio, 6)) patch.portfolio = arr(b.portfolio, 6);
+  if (arr(b.portfolio, 6)) patch.portfolio = arr(b.portfolio, 6).map((u) => link(u, 'portfolio link'));
   if (b.gear) patch.gear = { ...req.shooter.gear, ...Object.fromEntries(Object.entries(b.gear).map(([k, v]) => [k, Array.isArray(v) ? v : clean(v, 200)])) };
   update('shooters', req.shooter.id, patch);
   res.json({ ok: true });
-});
+}));
 
 app.get('/api/partner/jobs', needShooter, (req, res) => {
   const me = req.shooter;
@@ -594,7 +665,7 @@ app.post('/api/admin/login', limit(8, 60000), ah((req, res) => {
   res.json({ admin: { id: a.id, name: a.name, email: a.email, role: a.role } });
 }));
 app.post('/api/admin/logout', (req, res) => { clearSession(res, 'admin'); res.json({ ok: true }); });
-app.get('/api/admin/me', needAdmin, (req, res) => res.json({ admin: { id: req.admin.id, name: req.admin.name, email: req.admin.email, role: req.admin.role }, payments: { mode: rzp.configured ? (rzp.live ? 'live' : 'test') : rzp.demo ? 'demo' : 'off' }, otp: process.env.OTP_PROVIDER || 'console' }));
+app.get('/api/admin/me', needAdmin, (req, res) => res.json({ admin: { id: req.admin.id, name: req.admin.name, email: req.admin.email, role: req.admin.role }, payments: { mode: rzp.configured ? (rzp.live ? 'live' : 'test') : rzp.demo ? 'demo' : 'off' }, otp: process.env.OTP_PROVIDER || 'console', client_ip: req.ip }));
 app.post('/api/admin/password', needAdmin, ah((req, res) => {
   if (!checkPassword(String(req.body.current || ''), req.admin.pass_hash)) throw fail('Current password is wrong.');
   if (String(req.body.next || '').length < 10) throw fail('Use at least 10 characters.');
@@ -738,7 +809,7 @@ app.post('/api/admin/bookings/:code/:action', needAdmin, ah(async (req, res) => 
     case 'edit': {
       const patch = {};
       for (const k of ['address', 'area', 'pincode', 'map_link', 'notes', 'must_capture', 'style', 'music', 'admin_notes', 'contact_name', 'contact_phone', 'date', 'start_time', 'reference_link'])
-        if (k in body) patch[k] = clean(body[k], 1500);
+        if (k in body) patch[k] = k.endsWith('_link') ? link(body[k], k.replace('_', ' '), 600) : clean(body[k], 1500);
       if ('payout' in body) patch.payout = int(body.payout);
       if ('extra_amount' in body) patch.extra_amount = int(body.extra_amount);
       update('bookings', b.id, { ...patch, updated_at: now() });
@@ -746,10 +817,10 @@ app.post('/api/admin/bookings/:code/:action', needAdmin, ah(async (req, res) => 
       break;
     }
     case 'cancel': {
-      const refundDue = body.refund_amount != null ? int(body.refund_amount) : refundFor(b).amount;
+      const refundDue = Math.max(0, Math.min(body.refund_amount != null ? int(body.refund_amount) : refundFor(b).amount, b.paid));
       update('bookings', b.id, { status: 'cancelled', cancel_reason: clean(body.reason, 300) || 'Cancelled by team',
-        refund_due: Math.min(refundDue, b.paid), refund_status: refundDue > 0 ? 'pending' : null, updated_at: now() });
-      logEvent(b.id, 'status', `Cancelled by team. Refund due ₹${Math.min(refundDue, b.paid)}`, who);
+        refund_due: refundDue, refund_status: refundDue > 0 ? 'pending' : null, updated_at: now() });
+      logEvent(b.id, 'status', `Cancelled by team. Refund due ₹${refundDue}`, who);
       break;
     }
     case 'offline-payment': {
@@ -800,7 +871,7 @@ app.post('/api/admin/bookings', needAdmin, ah((req, res) => {
   const total = b.custom_total ? int(b.custom_total) : q.total;
   const id = insert('bookings', {
     code: newCode(), customer_id: c.id, event_type_id: ev.id, package_id: q.pkg.id, city_id: int(b.city_id),
-    area: clean(b.area, 80), address: clean(b.address, 400), pincode: clean(b.pincode, 6), map_link: clean(b.map_link, 400),
+    area: clean(b.area, 80), address: clean(b.address, 400), pincode: clean(b.pincode, 6), map_link: link(b.map_link, 'map link', 400),
     date: clean(b.date, 10), start_time: clean(b.start_time, 5), hours: q.hours, addons: q.addons,
     contact_name: clean(b.name, 80), contact_phone: phone, contact_email: clean(b.email, 120),
     notes: clean(b.notes, 1500), subtotal: q.subtotal, discount: q.subtotal - total > 0 ? q.subtotal - total : 0, coupon_code: q.coupon,
@@ -908,7 +979,8 @@ const CATALOG = {
   coupons: ['code', 'kind', 'value', 'min_amount', 'max_discount', 'expires_on', 'usage_limit', 'first_only', 'active', 'note'],
   showcase: ['title', 'style', 'event', 'category', 'video_url', 'poster', 'duration', 'palette', 'active', 'sort'],
 };
-const pick = (table, body) => Object.fromEntries(Object.entries(body || {}).filter(([k]) => CATALOG[table].includes(k)));
+const pick = (table, body) => Object.fromEntries(Object.entries(body || {}).filter(([k]) => CATALOG[table].includes(k))
+  .map(([k, v]) => [k, table === 'showcase' && ['video_url', 'poster'].includes(k) && v && !String(v).startsWith('/') ? link(v, k.replace('_', ' ')) : v]));
 app.get('/api/admin/catalog/:table', needAdmin, ah((req, res) => {
   if (!CATALOG[req.params.table]) throw fail('Unknown table', 404);
   res.json({ rows: all(req.params.table, req.params.table === 'coupons' ? 'ORDER BY id DESC' : 'ORDER BY sort, id') });
@@ -941,7 +1013,10 @@ app.put('/api/admin/settings', needAdmin, (req, res) => {
 const csv = (rows) => {
   if (!rows.length) return '';
   const cols = Object.keys(rows[0]);
-  const esc = (v) => { const s = v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const esc = (v) => {
+    let s = v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v);
+    if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = "'" + s; // stop spreadsheet formulas in user text
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   return [cols.join(','), ...rows.map((r) => cols.map((c) => esc(r[c])).join(','))].join('\n');
 };
 app.get('/api/admin/export/:what.csv', needAdmin, (req, res) => {
@@ -971,6 +1046,7 @@ if (fs.existsSync(DIST)) {
 }
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 
-app.listen(PORT, () => {
+// HOST=127.0.0.1 keeps the port private behind a reverse proxy (VPS). Leave unset on managed hosting.
+app.listen(PORT, process.env.HOST || undefined, () => {
   console.log(`ShootKaro API on http://localhost:${PORT}  ·  payments: ${rzp.configured ? (rzp.live ? 'LIVE' : 'test') : rzp.demo ? 'demo' : 'NOT CONFIGURED'}  ·  otp: ${process.env.OTP_PROVIDER || 'console'}`);
 });

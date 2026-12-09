@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { useApi, api, inr, I, EvIcon, fmtDate, fmtTime, endTime, fmtDT, ago, until, istToday, addDays, useToast, waLink, telLink, useConfig, STATUS_PILL } from '../lib.jsx';
+import { useApi, api, inr, I, EvIcon, fmtDate, fmtTime, endTime, fmtDT, ago, until, istToday, addDays, useToast, waLink, telLink, safeUrl, useConfig, STATUS_PILL } from '../lib.jsx';
 import { Spinner, Empty, Sheet, Field } from '../ui.jsx';
 
 const STATUSES = ['confirmed', 'assigned', 'scheduled', 'en_route', 'shooting', 'editing', 'revision', 'delivered', 'completed', 'cancelled'];
@@ -158,13 +158,13 @@ export function BookingDetail({ onChange }) {
           <div className="card pad">
             <b>Raw footage from partner</b>
             {!b.raw_links?.length ? <p className="small muted mt">{['editing', 'revision'].includes(b.status) ? <span style={{ color: 'var(--red)' }}>Not uploaded yet — follow up with the partner.</span> : 'Appears here after the shoot.'}</p> : (
-              <div className="col mt">{b.raw_links.map((r, i) => <a key={i} href={r.url} target="_blank" rel="noreferrer" className="bk" style={{ padding: 12 }}><I.HardDriveDownload size={18} />
+              <div className="col mt">{b.raw_links.map((r, i) => <a key={i} href={safeUrl(r.url)} target="_blank" rel="noreferrer" className="bk" style={{ padding: 12 }}><I.HardDriveDownload size={18} />
                 <div className="grow"><b className="small">{r.host}</b> <span className="tiny muted">{fmtDT(r.at)}{r.files ? ` · ${r.files} files` : ''}</span>{r.note && <div className="tiny muted">{r.note}</div>}<div className="tiny mono" style={{ wordBreak: 'break-all' }}>{r.url}</div></div><I.ExternalLink size={15} /></a>)}</div>
             )}
           </div>
           <div className="card pad">
             <b>Deliver to customer</b>
-            {b.deliverables?.length > 0 && <div className="col mt">{b.deliverables.map((d, i) => <a key={i} href={d.url} target="_blank" rel="noreferrer" className="small link">✓ {d.label} — {fmtDT(d.at)}</a>)}</div>}
+            {b.deliverables?.length > 0 && <div className="col mt">{b.deliverables.map((d, i) => <a key={i} href={safeUrl(d.url)} target="_blank" rel="noreferrer" className="small link">✓ {d.label} — {fmtDT(d.at)}</a>)}</div>}
             {!['pending_payment', 'cancelled'].includes(b.status) && (
               <div className="col mt" style={{ gap: 8 }}>
                 {deliv.map((d, i) => (
@@ -187,7 +187,7 @@ export function BookingDetail({ onChange }) {
           <div className="card pad">
             <div className="row between"><b>Venue & brief</b><button className="btn ghost xs" onClick={() => setSheet('edit')}><I.Pencil size={14} /> Edit</button></div>
             <dl className="kv mt">
-              <dt>Address</dt><dd>{b.address}{b.area ? `, ${b.area}` : ''}, {b.city?.name} {b.pincode} {b.map_link && <a className="link" href={b.map_link} target="_blank" rel="noreferrer">Map</a>}</dd>
+              <dt>Address</dt><dd>{b.address}{b.area ? `, ${b.area}` : ''}, {b.city?.name} {b.pincode} {b.map_link && <a className="link" href={safeUrl(b.map_link)} target="_blank" rel="noreferrer">Map</a>}</dd>
               <dt>On-site contact</dt><dd>{b.contact_name} · {b.contact_phone}</dd>
               {b.addons?.length > 0 && <><dt>Add-ons</dt><dd>{b.addons.map((a) => (a.qty > 1 ? `${a.name} × ${a.qty}` : a.name)).join(', ')}</dd></>}
               {b.occasion_for && <><dt>Occasion</dt><dd>{b.occasion_for}</dd></>}
@@ -195,7 +195,7 @@ export function BookingDetail({ onChange }) {
               {b.style && <><dt>Style</dt><dd>{b.style}</dd></>}
               {b.music && <><dt>Music</dt><dd>{b.music}</dd></>}
               {b.must_capture && <><dt>Must capture</dt><dd>{b.must_capture}</dd></>}
-              {b.reference_link && <><dt>Reference</dt><dd><a className="link" href={b.reference_link} target="_blank" rel="noreferrer">{b.reference_link}</a></dd></>}
+              {b.reference_link && <><dt>Reference</dt><dd><a className="link" href={safeUrl(b.reference_link)} target="_blank" rel="noreferrer">{b.reference_link}</a></dd></>}
               {b.notes && <><dt>Notes</dt><dd>{b.notes}</dd></>}
               <dt>Start code</dt><dd className="mono">{b.start_otp}</dd>
               {b.admin_notes && <><dt>Internal</dt><dd>{b.admin_notes}</dd></>}

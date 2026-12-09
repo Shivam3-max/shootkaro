@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useConfig, I } from '../lib.jsx';
+import { useConfig, I, safeUrl } from '../lib.jsx';
 import { Sheet } from '../ui.jsx';
 
 const PALETTES = {
@@ -91,7 +91,7 @@ function Viewer({ item, onClose }) {
         <div style={{ maxWidth: 260, margin: '0 auto' }}><Reel item={item} big /></div>
       )}
       <p className="small muted mt">{item.style}{item.event ? ` · ${item.event}` : ''}</p>
-      {item.video_url && !real && <a className="link small" href={item.video_url} target="_blank" rel="noreferrer">Watch on Instagram / YouTube →</a>}
+      {item.video_url && !real && <a className="link small" href={safeUrl(item.video_url)} target="_blank" rel="noreferrer">Watch on Instagram / YouTube →</a>}
     </Sheet>
   );
 }
