@@ -54,16 +54,19 @@ export function bookingEnd(b) {
 
 /** Price a booking. Throws a friendly error on bad input. */
 export function quote({ package_id, addons = [], coupon_code, customer_id, extra_hours = 0, credit = 0 }) {
-  const pkg = byId('packages', package_id);
+  // A missing or malformed id would reach SQLite as an unbindable value and leak its error text.
+  const pkgId = Number(package_id);
+  const pkg = Number.isInteger(pkgId) && pkgId > 0 ? byId('packages', pkgId) : null;
   if (!pkg || !pkg.active) throw new Error('Please choose a package.');
   const catalog = Object.fromEntries(all('addons', 'WHERE active = 1').map((a) => [a.code, a]));
   const lines = [{ label: `${pkg.name} · ${pkg.hours} hrs`, amount: pkg.price }];
   let subtotal = pkg.price, payout = pkg.payout, hours = pkg.hours;
   const clean = [];
   for (const it of Array.isArray(addons) ? addons : []) {
-    const a = catalog[it.code];
-    const qty = Math.max(0, Math.min(Number(it.qty) || 0, a?.max_qty || 1));
-    if (!a || !qty) continue;
+    const a = catalog[it?.code];
+    if (!a) continue;
+    const qty = Math.max(0, Math.min(Number(it.qty) || 0, a.max_qty || 1));
+    if (!qty) continue;
     clean.push({ code: a.code, name: a.name, qty, price: a.price, payout: a.payout });
     lines.push({ label: qty > 1 ? `${a.name} × ${qty}` : a.name, amount: a.price * qty });
     subtotal += a.price * qty;

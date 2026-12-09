@@ -245,6 +245,10 @@ const cnew = await admin('/api/admin/catalog/coupons', { method: 'POST', body: {
 ok(cnew.data.row?.code === 'DIWALI10', 'admin creates coupon');
 const q10 = (await anon('/api/quote', { method: 'POST', body: { package_id: pkg.id, coupon_code: 'diwali10' } })).data;
 ok(q10.discount === 300, '10% coupon applies (case-insensitive)', JSON.stringify(q10));
+const qNoPkg = await anon('/api/quote', { method: 'POST', body: { package: 'essential', addons: [null] } });
+ok(qNoPkg.status === 400 && qNoPkg.data.error === 'Please choose a package.', 'quote without package_id gives a friendly error', JSON.stringify(qNoPkg.data));
+const qBadAddon = await anon('/api/quote', { method: 'POST', body: { package_id: pkg.id, addons: [null, 'x'] } });
+ok(qBadAddon.status === 200 && qBadAddon.data.total === pkg.price, 'quote ignores malformed add-ons', JSON.stringify(qBadAddon.data));
 const badTable = await admin('/api/admin/catalog/admins');
 ok(badTable.status === 404, 'catalog API refuses non-catalog tables');
 const sets = await admin('/api/admin/settings', { method: 'PUT', body: { support_phone: '9800000000', evil_key: 'x' } });
