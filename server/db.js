@@ -1,22 +1,27 @@
 import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import fs from 'node:fs';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-/** Where shootkaro.db lives. Set DATA_DIR in production to a folder outside the deploy directory so redeploys keep it. */
-export const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(__dirname, '..', 'data');
+const IS_PROD = process.env.NODE_ENV === 'production';
+/** Where shootkaro.db lives: DATA_DIR if set, else ./data in development and ~/shootkaro-data in production.
+ *  The production default sits in the hosting account's home folder (on Hostinger /home/<user>/shootkaro-data),
+ *  outside the deploy directory and public_html, so redeploys keep it without any folder setup. */
+export const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR)
+  : IS_PROD ? path.join(os.homedir(), 'shootkaro-data')
+  : path.join(__dirname, '..', 'data');
 export const DB_PATH = path.join(DATA_DIR, 'shootkaro.db');
 
-// Hostinger deploys every build into a new versioned folder, so data kept inside the app (the ./data default)
-// would be left behind on the next deploy and every booking lost. In production the folder must be set and outside the app.
-if (process.env.NODE_ENV === 'production') {
+// Hostinger deploys every build into a new versioned folder, so data kept inside the app would be left behind
+// on the next deploy and every booking lost. In production the folder must be outside the app.
+if (IS_PROD) {
   const appRoot = path.resolve(__dirname, '..');
   const rel = path.relative(appRoot, DATA_DIR);
   const insideApp = !rel || (!rel.startsWith('..') && !path.isAbsolute(rel));
   const inPublicHtml = DATA_DIR.split(/[\\/]/).includes('public_html');
-  const problem = !process.env.DATA_DIR ? 'DATA_DIR is not set.'
-    : insideApp ? `DATA_DIR (${DATA_DIR}) is inside the app folder (${appRoot}), which is replaced on every deploy.`
+  const problem = insideApp ? `DATA_DIR (${DATA_DIR}) is inside the app folder (${appRoot}), which is replaced on every deploy.`
     : inPublicHtml ? `DATA_DIR (${DATA_DIR}) is inside public_html, which is synced on every deploy.`
     : null;
   if (problem) {

@@ -104,11 +104,11 @@ RAZORPAY_WEBHOOK_SECRET=<random>
 OTP_PROVIDER=msg91
 MSG91_AUTHKEY=...
 MSG91_TEMPLATE_ID=...
-DATA_DIR=<a folder outside the deploy directory, set up the same way as Travel Bellz's DATA_DIR>
 ```
+`DATA_DIR` is optional: left unset, production uses `~/shootkaro-data` (`/home/u642336789/shootkaro-data`), which is outside the deploy directory and public_html and is created on first start.
 Leave `PORT` unset unless hPanel says otherwise; Hostinger usually supplies it. Leave `HOST` unset.
 
-6. **Data folder.** Use the same layout as Travel Bellz: create a folder for ShootKaro's data **outside** the deploy directory (alongside Travel Bellz's data folder), and set `DATA_DIR` to its full path. The app creates `shootkaro.db` inside it on first start.
+6. **Data folder.** Nothing to set up: by default the app creates `~/shootkaro-data/shootkaro.db` on first start. Set `DATA_DIR` only to move it somewhere else outside the deploy directory.
 7. Deploy. Check the runtime logs for `ShootKaro API on … payments: test · otp: msg91`. If it says `Not starting — fix .env`, the log lists exactly which values are missing.
 
 ### Phase 3: persistence test (must pass before taking real bookings)

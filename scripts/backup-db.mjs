@@ -5,10 +5,15 @@
 import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import fs from 'node:fs';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const dataDir = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(root, 'data');
+// Same rule as server/db.js; cron usually has no NODE_ENV, so also use ~/shootkaro-data whenever it holds the database.
+const homeData = path.join(os.homedir(), 'shootkaro-data');
+const dataDir = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR)
+  : process.env.NODE_ENV === 'production' || fs.existsSync(path.join(homeData, 'shootkaro.db')) ? homeData
+  : path.join(root, 'data');
 const dbPath = path.join(dataDir, 'shootkaro.db');
 const dir = process.argv[2] || process.env.BACKUP_DIR || path.join(dataDir, 'backups');
 const keep = Number(process.env.BACKUP_KEEP_DAYS) || 14;
