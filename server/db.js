@@ -4,8 +4,10 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DB_PATH = process.env.DB_PATH || path.join(__dirname, 'data', 'shootkaro.db');
-fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
+/** Where shootkaro.db lives. Set DATA_DIR in production to a folder outside the deploy directory so redeploys keep it. */
+export const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(__dirname, '..', 'data');
+export const DB_PATH = path.join(DATA_DIR, 'shootkaro.db');
+fs.mkdirSync(DATA_DIR, { recursive: true });
 
 export const db = new DatabaseSync(DB_PATH);
 db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');

@@ -9,12 +9,12 @@ Audited 9 Dec 2026 at commit `aa838f9`. Security fixes were applied the same day
 |---|---|
 | Frontend | React 18 + Vite SPA (customer site, `/partner`, `/admin`), built into `dist/` |
 | Backend | One Express 4 process (`server/index.js`) that serves the API and `dist/`. Start with `npm start` |
-| Database | SQLite file via the built-in `node:sqlite` module, at the path in `DB_PATH` |
+| Database | SQLite file `shootkaro.db` via the built-in `node:sqlite` module, inside `DATA_DIR` (default `./data`, same convention as Travel Bellz) |
 | Payments | Razorpay Orders + Checkout, signature check, webhook backup |
 | Login | Customers and partners: phone OTP (MSG91 SMS or Twilio WhatsApp). Admin: email + password |
 | Runtime need | **Node 22.13+ or 24.x.** Hostinger offers 22.x and 24.x; pick **24.x** |
 | Background jobs | None. The app tolerates Hostinger idling it and waking it on the next request |
-| State that must persist | The SQLite file and its `-wal`/`-shm` files. It must live **outside** the app folder |
+| State that must persist | `DATA_DIR` (the database with its `-wal`/`-shm` files, and `backups/`). In production it must point **outside** the deploy directory |
 
 ## 2. End-to-end test results (all roles)
 
@@ -83,36 +83,36 @@ RAZORPAY_WEBHOOK_SECRET=<random>
 OTP_PROVIDER=msg91
 MSG91_AUTHKEY=...
 MSG91_TEMPLATE_ID=...
-DB_PATH=/home/<u…>/shootkaro-data/shootkaro.db
+DATA_DIR=<a folder outside the deploy directory, set up the same way as Travel Bellz's DATA_DIR>
 ```
 Leave `PORT` unset unless hPanel says otherwise; Hostinger usually supplies it. Leave `HOST` unset.
 
-6. **Database location.** Over SSH (hPanel → Advanced → SSH Access) or in File Manager, create `shootkaro-data` in your home folder, **next to** `domains/`, not inside the app. Run `pwd` in SSH to get the exact `/home/u…` path for `DB_PATH`.
+6. **Data folder.** Use the same layout as Travel Bellz: create a folder for ShootKaro's data **outside** the deploy directory (alongside Travel Bellz's data folder), and set `DATA_DIR` to its full path. The app creates `shootkaro.db` inside it on first start.
 7. Deploy. Check the runtime logs for `ShootKaro API on … payments: test · otp: msg91`. If it says `Not starting — fix .env`, the log lists exactly which values are missing.
 
 ### Phase 3: persistence test (must pass before taking real bookings)
 1. Log in to `/admin`, create a manual booking, and note its code.
 2. **Redeploy** the app from hPanel. Then **restart** it. The booking must still be there both times.
-3. In SSH, `ls -la ~/shootkaro-data` should show `shootkaro.db` (+ `-wal`/`-shm`).
-4. If the booking disappears, `DB_PATH` isn't being used or points inside the app folder. Fix it before going further.
+3. In SSH, `ls -la $DATA_DIR` should show `shootkaro.db` (+ `-wal`/`-shm`).
+4. If the booking disappears, `DATA_DIR` isn't set or points inside the deploy directory. Fix it before going further.
 
 ### Phase 4: backups
 1. Over SSH, find a Node 22.13+ binary for cron: `which node && node -v`. If it's older, use the full path of the Node 24 binary the Web App uses (ask Hostinger support if unclear).
 2. hPanel → **Advanced → Cron Jobs**, daily at 03:15:
    ```
-   cd /home/<u…>/domains/shootkaro.relytask.com/<app folder> && DB_PATH=/home/<u…>/shootkaro-data/shootkaro.db /path/to/node scripts/backup-db.mjs
+   cd <deploy directory> && DATA_DIR=<same DATA_DIR> /path/to/node scripts/backup-db.mjs
    ```
-   This makes a consistent copy while the app runs, runs an integrity check, and keeps 14 days in `~/shootkaro-data/backups/`.
-3. Off-site: Business plans include Hostinger's own file backups. Check in hPanel → Files → Backups that `shootkaro-data` is included. Also download a copy weekly, or sync it to Google Drive.
+   This makes a consistent copy while the app runs, runs an integrity check, and keeps 14 days in `$DATA_DIR/backups/`.
+3. Off-site: Business plans include Hostinger's own file backups. Check in hPanel → Files → Backups that the `DATA_DIR` folder is included. Also download a copy weekly, or sync it to Google Drive.
 
 ### Phase 5: Razorpay webhook
 Razorpay Dashboard → Webhooks → Add `https://shootkaro.relytask.com/api/razorpay/webhook`. Select the events `payment.captured`, `order.paid` and `payment.failed`. Use the same secret as `RAZORPAY_WEBHOOK_SECRET`.
 
 ## 5. Acceptance testing on the live subdomain (Razorpay **test** keys)
 
-1. **Automated pre-flight (optional, over SSH):** in the app folder, start a throwaway non-production copy and test it. Then stop it and delete `/tmp/sk-e2e.db`:
+1. **Automated pre-flight (optional, over SSH):** in the app folder, start a throwaway non-production copy and test it. Then stop it and delete `/tmp/sk-e2e`:
    ```
-   PORT=3897 DB_PATH=/tmp/sk-e2e.db node server/index.js &
+   PORT=3897 DATA_DIR=/tmp/sk-e2e node server/index.js &
    npm run test:e2e -- http://127.0.0.1:3897
    ```
    If Hostinger blocks extra processes, skip this; the same test already passes locally.
@@ -133,7 +133,7 @@ Razorpay Dashboard → Webhooks → Add `https://shootkaro.relytask.com/api/razo
 
 ## 6. Go-live
 1. Admin → Settings: support phone, WhatsApp, email, address, legal name, GSTIN (Razorpay checks the Contact/Terms pages). Add real reels. Have at least 2 approved partners per live city, and set each city's `min_slots`.
-2. Remove test data: stop the app, run `npm run seed:reset` over SSH with the same `DB_PATH` (**this wipes everything, including admins**), then start the app and change the admin password.
+2. Remove test data: stop the app, run `npm run seed:reset` over SSH with the same `DATA_DIR` (**this wipes everything, including admins**), then start the app and change the admin password.
 3. Switch to `rzp_live_` keys and the live webhook secret → redeploy. Make one small real payment and refund it from admin.
 4. Monitoring: set UptimeRobot (free) on `https://shootkaro.relytask.com/api/health`. Check the Web App logs daily for the first week.
 5. **Rollback:** redeploy the previous commit from hPanel. If data is damaged, stop the app, copy last night's backup over `shootkaro.db` (delete the `-wal`/`-shm` files), and start it again.

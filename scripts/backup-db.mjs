@@ -1,5 +1,6 @@
 // Safe online backup of the SQLite database (works while the app is running).
 // Usage: node --env-file-if-exists=.env scripts/backup-db.mjs [backup-folder]   (or: npm run backup)
+// Reads DATA_DIR (same as the app); backups go to DATA_DIR/backups unless BACKUP_DIR or a folder argument is given.
 // Keeps the newest BACKUP_KEEP_DAYS (default 14) daily copies. Run it daily from hPanel → Advanced → Cron Jobs.
 import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
@@ -7,8 +8,9 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const dbPath = process.env.DB_PATH || path.join(root, 'server', 'data', 'shootkaro.db');
-const dir = process.argv[2] || process.env.BACKUP_DIR || path.join(path.dirname(dbPath), 'backups');
+const dataDir = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(root, 'data');
+const dbPath = path.join(dataDir, 'shootkaro.db');
+const dir = process.argv[2] || process.env.BACKUP_DIR || path.join(dataDir, 'backups');
 const keep = Number(process.env.BACKUP_KEEP_DAYS) || 14;
 
 if (!fs.existsSync(dbPath)) { console.error(`[backup] database not found: ${dbPath}`); process.exit(1); }

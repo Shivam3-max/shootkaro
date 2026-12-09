@@ -47,4 +47,4 @@ sudo certbot --nginx -d shootkaro.relytask.com
 - Admin → Events & pricing → Edit samples: paste real .mp4 links of your best reels (they play inline on the homepage).
 - Approve at least 2 creator partners per live city, and set each city's "min shoots at the same time".
 - Make one ₹1 test booking with live keys and refund it from the admin.
-- Back up `server/data/shootkaro.db` daily (e.g. a cron `sqlite3 … ".backup …"` to cloud storage).
+- Back up `$DATA_DIR/shootkaro.db` daily (`npm run backup`) (e.g. a cron `sqlite3 … ".backup …"` to cloud storage).
