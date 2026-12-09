@@ -7,6 +7,23 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 /** Where shootkaro.db lives. Set DATA_DIR in production to a folder outside the deploy directory so redeploys keep it. */
 export const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(__dirname, '..', 'data');
 export const DB_PATH = path.join(DATA_DIR, 'shootkaro.db');
+
+// Hostinger deploys every build into a new versioned folder, so data kept inside the app (the ./data default)
+// would be left behind on the next deploy and every booking lost. In production the folder must be set and outside the app.
+if (process.env.NODE_ENV === 'production') {
+  const appRoot = path.resolve(__dirname, '..');
+  const rel = path.relative(appRoot, DATA_DIR);
+  const insideApp = !rel || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  const inPublicHtml = DATA_DIR.split(/[\\/]/).includes('public_html');
+  const problem = !process.env.DATA_DIR ? 'DATA_DIR is not set.'
+    : insideApp ? `DATA_DIR (${DATA_DIR}) is inside the app folder (${appRoot}), which is replaced on every deploy.`
+    : inPublicHtml ? `DATA_DIR (${DATA_DIR}) is inside public_html, which is synced on every deploy.`
+    : null;
+  if (problem) {
+    console.error(`[db] ${problem} Set DATA_DIR to a folder outside the deploy directory so bookings survive redeploys. Refusing to start.`);
+    process.exit(1);
+  }
+}
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
 export const db = new DatabaseSync(DB_PATH);
