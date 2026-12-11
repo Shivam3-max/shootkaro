@@ -228,7 +228,7 @@ app.get('/api/config', (req, res) => {
   res.json({
     settings: publicSettings(),
     events: all('event_types', 'WHERE active = 1 ORDER BY sort'),
-    packages: all('packages', 'WHERE active = 1 ORDER BY sort'),
+    packages: all('packages', 'WHERE active = 1 AND price > 0 AND hours > 0 AND name IS NOT NULL ORDER BY sort'),
     addons: all('addons', 'WHERE active = 1 ORDER BY sort'),
     plans: all('plans', 'WHERE active = 1 ORDER BY sort').map((p) => {
       const pkg = byId('packages', p.package_id);
@@ -909,6 +909,9 @@ app.post('/api/admin/bookings/:code/:action', needAdmin, ah(async (req, res) => 
     case 'offline-payment': {
       const amount = int(body.amount);
       if (amount <= 0) throw fail('Enter the amount received');
+      const due = balanceOf(b);
+      if (!due) throw fail('Nothing is due on this booking — it is already fully paid.');
+      if (amount > due) throw fail(`Only ₹${due} is due on this booking. Record ₹${due} or less.`);
       insert('payments', { booking_id: b.id, kind: clean(body.kind, 20) || 'offline', amount, rzp_order_id: 'offline_' + crypto.randomBytes(6).toString('hex'),
         rzp_payment_id: clean(body.ref, 80), method: clean(body.method, 30) || 'cash/UPI', status: 'paid', created_at: now(), paid_at: now() });
       update('bookings', b.id, { paid: b.paid + amount, status: b.status === 'pending_payment' ? 'confirmed' : b.status, updated_at: now() });
@@ -1134,18 +1137,65 @@ const CATALOG = {
 };
 const pick = (table, body) => Object.fromEntries(Object.entries(body || {}).filter(([k]) => CATALOG[table].includes(k))
   .map(([k, v]) => [k, table === 'showcase' && ['video_url', 'poster'].includes(k) && v && !String(v).startsWith('/') ? link(v, k.replace('_', ' ')) : v]));
+// A blank or zero-priced row would go live on the website at once, so check the merged row before saving.
+const slugify = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40);
+const num = (v) => (v === '' || v == null ? NaN : Number(v));
+function checkCatalogRow(table, row) {
+  const text = (k) => String(row[k] ?? '').trim();
+  const need = (ok, msg) => { if (!ok) throw fail(msg); };
+  const keyCol = { event_types: 'slug', packages: 'code', addons: 'code', plans: 'code' }[table];
+  if (keyCol && !text(keyCol)) row[keyCol] = slugify(row.name);
+  if (table === 'showcase') need(text('title'), 'Add a title.');
+  else if (table === 'coupons') {
+    need(text('code'), 'Add a coupon code.');
+    need(['flat', 'pct'].includes(row.kind), 'Choose the coupon type (flat ₹ or %).');
+    need(num(row.value) > 0, 'Enter a discount value above 0.');
+    need(row.kind !== 'pct' || num(row.value) <= 100, 'A percentage discount cannot be more than 100.');
+  } else need(text('name'), 'Add a name.');
+  if (keyCol) need(text(keyCol), 'Add a name made of letters or numbers.');
+  if (table === 'packages') {
+    need(num(row.hours) > 0, 'Enter the hours on site (more than 0).');
+    need(num(row.price) > 0, 'Enter a customer price above ₹0.');
+    need(num(row.payout) >= 0 && num(row.payout) <= num(row.price), 'Partner payout must be between ₹0 and the customer price.');
+  }
+  if (table === 'addons') {
+    need(num(row.price) >= 0 && num(row.payout) >= 0, 'Enter a price and payout (₹0 or more).');
+    need(num(row.payout) <= num(row.price) || num(row.price) === 0, 'Partner payout cannot be more than the price.');
+  }
+  if (table === 'cities') need(['live', 'soon'].includes(row.status), 'Choose whether the city is live or coming soon.');
+  if (table === 'plans') {
+    need(num(row.price) > 0, 'Enter a monthly price above ₹0.');
+    need(num(row.shoots) > 0, 'Enter how many shoots the plan includes.');
+    need(num(row.validity_days) > 0, 'Enter how many days the plan is valid for.');
+    need(byId('packages', int(row.package_id)), 'Choose the package each plan shoot covers.');
+  }
+}
+const saveCatalog = (fn) => {
+  try { return fn(); } catch (e) {
+    if (/UNIQUE/i.test(e.message)) throw fail('That code or slug is already used by another item — pick a different one.');
+    throw e;
+  }
+};
 app.get('/api/admin/catalog/:table', needAdmin, ah((req, res) => {
   if (!CATALOG[req.params.table]) throw fail('Unknown table', 404);
   res.json({ rows: all(req.params.table, req.params.table === 'coupons' ? 'ORDER BY id DESC' : 'ORDER BY sort, id') });
 }));
 app.post('/api/admin/catalog/:table', needAdmin, ah((req, res) => {
   if (!CATALOG[req.params.table]) throw fail('Unknown table', 404);
-  const id = insert(req.params.table, pick(req.params.table, req.body));
+  const row = pick(req.params.table, req.body);
+  checkCatalogRow(req.params.table, row);
+  const id = saveCatalog(() => insert(req.params.table, row));
   res.json({ row: byId(req.params.table, id) });
 }));
 app.patch('/api/admin/catalog/:table/:id', needAdmin, ah((req, res) => {
   if (!CATALOG[req.params.table]) throw fail('Unknown table', 404);
-  update(req.params.table, int(req.params.id), pick(req.params.table, req.body));
+  const cur = byId(req.params.table, int(req.params.id));
+  if (!cur) throw fail('Not found', 404);
+  const changes = pick(req.params.table, req.body);
+  const merged = { ...cur, ...changes };
+  checkCatalogRow(req.params.table, merged);
+  for (const k of ['slug', 'code']) if (k in merged && merged[k] !== cur[k]) changes[k] = merged[k];
+  saveCatalog(() => update(req.params.table, int(req.params.id), changes));
   res.json({ row: byId(req.params.table, int(req.params.id)) });
 }));
 app.delete('/api/admin/catalog/:table/:id', needAdmin, ah((req, res) => {

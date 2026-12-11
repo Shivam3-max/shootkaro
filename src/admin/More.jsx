@@ -112,8 +112,8 @@ export function PartnerDetail() {
       <div className="main-head mt">
         <div><h1>{s.name}</h1><div className="muted small">+91 {s.phone}{s.email ? ` · ${s.email}` : ''} · {s.city} · applied {fmtDate(s.created_at, { year: true })}</div></div>
         <div className="row">
-          <a className="btn light sm" href={telLink(s.phone)}><I.Phone size={15} /></a>
-          <a className="btn light sm" href={waLink(s.phone, s.status === 'pending' ? `Hi ${s.name}, thanks for applying to ${settings.brand_name}! When can we do a quick 10-minute call?` : `Hi ${s.name}`)} target="_blank" rel="noreferrer"><I.MessageCircle size={15} /></a>
+          <a className="btn light sm" href={telLink(s.phone)} aria-label="Call"><I.Phone size={15} /></a>
+          <a className="btn light sm" aria-label="WhatsApp" href={waLink(s.phone, s.status === 'pending' ? `Hi ${s.name}, thanks for applying to ${settings.brand_name}! When can we do a quick 10-minute call?` : `Hi ${s.name}`)} target="_blank" rel="noreferrer"><I.MessageCircle size={15} /></a>
           {s.status !== 'approved' && <button className="btn green sm" onClick={() => patch({ status: 'approved' }, 'Approved — they can now log in and take jobs')}>Approve</button>}
           {s.status === 'pending' && <button className="btn danger sm" onClick={() => patch({ status: 'rejected' }, 'Rejected')}>Reject</button>}
           {s.status === 'approved' && <button className="btn danger sm" onClick={() => patch({ status: 'suspended' }, 'Paused')}>Pause</button>}
@@ -177,7 +177,7 @@ export function Customers() {
         <tbody>{rows.map((c) => (
           <tr key={c.id}><td><b>{c.name || '—'}</b><div className="tiny muted">{c.phone}{c.email ? ` · ${c.email}` : ''}</div></td><td className="small">{fmtDate(c.created_at)}</td>
             <td className="num">{c.bookings}</td><td className="num">{inr(c.spent)}</td><td className="small">{c.last_date ? fmtDate(c.last_date) : '—'}</td>
-            <td><a className="btn light xs" href={waLink(c.phone)} target="_blank" rel="noreferrer"><I.MessageCircle size={13} /></a> <Link className="btn ghost xs" to={`/admin/bookings?q=${c.phone}`}>Bookings</Link></td></tr>))}</tbody>
+            <td><a className="btn light xs" href={waLink(c.phone)} target="_blank" rel="noreferrer" aria-label="WhatsApp customer"><I.MessageCircle size={13} /></a> <Link className="btn ghost xs" to={`/admin/bookings?q=${c.phone}`}>Bookings</Link></td></tr>))}</tbody>
       </table></div>
     </>
   );
@@ -200,7 +200,7 @@ export function Leads() {
             <tr key={l.id}><td><b>{l.name}</b><div className="tiny muted">{l.phone} · {fmtDT(l.created_at)}</div></td><td><span className="pill">{l.kind}</span></td><td className="small">{l.city}</td>
               <td className="small" style={{ maxWidth: 360 }}>{l.message}</td>
               <td><select className="select sm" value={l.status} onChange={(e) => set(l.id, e.target.value)}>{['new', 'contacted', 'quoted', 'won', 'lost'].map((x) => <option key={x}>{x}</option>)}</select></td>
-              <td><a className="btn light xs" href={waLink(l.phone, `Hi ${l.name}, this is ${'the team'} following up on your enquiry.`)} target="_blank" rel="noreferrer"><I.MessageCircle size={13} /></a></td></tr>))}</tbody>
+              <td><a className="btn light xs" aria-label="WhatsApp lead" href={waLink(l.phone, `Hi ${l.name}, this is ${'the team'} following up on your enquiry.`)} target="_blank" rel="noreferrer"><I.MessageCircle size={13} /></a></td></tr>))}</tbody>
         </table></div>
       )}
     </>

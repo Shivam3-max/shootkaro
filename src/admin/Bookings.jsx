@@ -132,8 +132,8 @@ export function BookingDetail({ onChange }) {
             {sh ? (
               <div className="row mt">
                 <div className="grow"><Link to={`/admin/partners/${sh.id}`} className="bold">{sh.name}</Link><div className="small muted">{sh.phone}{sh.ratings ? ` · ★ ${sh.rating}` : ''} · {b.status === 'assigned' ? 'offer sent — waiting for accept' : 'confirmed'}</div></div>
-                <a className="btn light icon sm" href={telLink(sh.phone)}><I.Phone size={16} /></a>
-                <a className="btn light icon sm" target="_blank" rel="noreferrer" href={waLink(sh.phone, `New ${s.brand_name} job ${b.code}: ${b.event?.name}, ${fmtDate(b.date)} ${fmtTime(b.start_time)} (${b.total_hours} hrs), ${b.area || ''} ${b.city?.name}. Payout ${inr(b.payout)}. Open the partner app: ${site}/partner/job/${b.code}`)}><I.MessageCircle size={16} /></a>
+                <a className="btn light icon sm" href={telLink(sh.phone)} aria-label="Call partner"><I.Phone size={16} /></a>
+                <a className="btn light icon sm" target="_blank" rel="noreferrer" aria-label="WhatsApp partner" href={waLink(sh.phone, `New ${s.brand_name} job ${b.code}: ${b.event?.name}, ${fmtDate(b.date)} ${fmtTime(b.start_time)} (${b.total_hours} hrs), ${b.area || ''} ${b.city?.name}. Payout ${inr(b.payout)}. Open the partner app: ${site}/partner/job/${b.code}`)}><I.MessageCircle size={16} /></a>
               </div>
             ) : <p className="small muted mt">No partner yet. {s.job_board ? 'Partners in this city can also pick it from Open jobs.' : ''}</p>}
             {['confirmed', 'assigned', 'scheduled'].includes(b.status) && (
@@ -251,7 +251,7 @@ export function BookingDetail({ onChange }) {
               ))}
             </div>
             <div className="row wrapx mt">
-              <button className="btn light xs" onClick={() => setSheet('offline')}>Record cash/UPI</button>
+              {b.status !== 'cancelled' && (b.status === 'pending_payment' || b.balance > 0) && <button className="btn light xs" onClick={() => setSheet('offline')}>Record cash/UPI</button>}
               {b.paid > 0 && <button className="btn light xs" onClick={() => setSheet('refund')}>Refund</button>}
             </div>
             {b.refund_status === 'pending' && <div className="note mt">Refund of <b>{inr(b.refund_due)}</b> pending. <button className="link" onClick={() => setSheet('refund')}>Process now</button></div>}
@@ -388,7 +388,7 @@ export function CalendarView() {
     <>
       <div className="main-head">
         <h1>{new Date(first + 'T12:00:00Z').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })}</h1>
-        <div className="row"><button className="btn light sm icon" onClick={() => shift(-1)}><I.ChevronLeft size={18} /></button><button className="btn light sm" onClick={() => setMonth(today.slice(0, 7))}>Today</button><button className="btn light sm icon" onClick={() => shift(1)}><I.ChevronRight size={18} /></button></div>
+        <div className="row"><button className="btn light sm icon" onClick={() => shift(-1)} aria-label="Previous month"><I.ChevronLeft size={18} /></button><button className="btn light sm" onClick={() => setMonth(today.slice(0, 7))}>Today</button><button className="btn light sm icon" onClick={() => shift(1)} aria-label="Next month"><I.ChevronRight size={18} /></button></div>
       </div>
       <div className="cal">
         {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => <div key={d} className="h">{d}</div>)}

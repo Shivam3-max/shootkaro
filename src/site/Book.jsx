@@ -107,7 +107,7 @@ export default function Book() {
       let code = created;
       if (!code) {
         const r = await api('/bookings', { method: 'POST', body: {
-          event_type_id: event.id, package_id: pkg.id, addons: addonArr, coupon_code: f.coupon || undefined, city_id: f.city, area: f.area,
+          event_type_id: event.id, package_id: pkg.id, addons: addonArr, coupon_code: f.coupon && !quote?.couponError ? f.coupon : undefined, city_id: f.city, area: f.area,
           address: f.address, pincode: f.pincode, map_link: f.map_link, date: f.date, start_time: f.time, guests: f.guests,
           contact_name: f.contact_name, contact_phone: f.contact_phone, name: f.contact_name, email: f.email, occasion_for: f.occasion_for,
           notes: f.notes, style: f.style, music: f.music, must_capture: f.must_capture, reference_link: f.reference_link,
